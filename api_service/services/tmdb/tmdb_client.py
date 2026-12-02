@@ -9,6 +9,7 @@ Classes:
 
 import aiohttp
 import asyncio
+from contextlib import asynccontextmanager
 from api_service.services.http.base_client import BaseHTTPClient
 from api_service.config.logger_manager import LoggerManager
 from api_service.services.tmdb.logos import LOGO_URL, pick_logo
@@ -18,6 +19,9 @@ HTTP_OK = {200, 201}
 REQUEST_TIMEOUT = 10   # Timeout in seconds for HTTP requests
 CONTENT_PER_PAGE = 20  # Number of content items per page in TMDb API responses
 RATE_LIMIT_SLEEP = 0.3 # Delay between requests to avoid rate limiting
+MAX_CONCURRENT_REQUESTS = 8  # Per client: seeds run concurrently and each checks items in batches
+RATE_LIMIT_RETRIES = 3       # Extra attempts after an HTTP 429
+MAX_RETRY_AFTER = 10         # Seconds; caps a large or missing Retry-After
 
 class TMDbClient(BaseHTTPClient):
     """
@@ -75,7 +79,47 @@ class TMDbClient(BaseHTTPClient):
         self.only_first_movie_in_collection = bool(only_first_movie_in_collection)
         self._collection_first_movie_ids = {}
         self.tmdb_api_url = "https://api.themoviedb.org/3"
+        self._request_slots = None  # Created on first use, inside the event loop that runs the job
         self.logger.debug("TMDbClient initialized with API key: ***")
+
+    @staticmethod
+    def _retry_after(value, attempt):
+        """Seconds to wait before retrying a 429: TMDb's ``Retry-After``, else exponential backoff.
+
+        :param value: The ``Retry-After`` header value, or None.
+        :param attempt: Zero-based attempt that was rate limited.
+        :return: Delay in seconds, between 0 and MAX_RETRY_AFTER.
+        """
+        try:
+            delay = float(value)
+        except (TypeError, ValueError):
+            delay = 2 ** attempt
+        return min(max(delay, 0.0), MAX_RETRY_AFTER)
+
+    @asynccontextmanager
+    async def _tmdb_get(self, url):
+        """GET a TMDb URL with at most MAX_CONCURRENT_REQUESTS in flight, retrying HTTP 429.
+
+        Yields the response; when the retries run out, the last 429 is yielded so the caller
+        handles it like any other error status. Network errors propagate to the caller.
+        The slot is held while the caller reads the body, so callers must not start another
+        TMDb request inside the ``async with`` block.
+
+        :param url: Full TMDb URL, including the API key.
+        """
+        if self._request_slots is None:
+            self._request_slots = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
+        session = await self._get_session()
+        for attempt in range(RATE_LIMIT_RETRIES + 1):
+            async with self._request_slots:
+                async with session.get(url, timeout=self.REQUEST_TIMEOUT) as response:
+                    if response.status != 429 or attempt == RATE_LIMIT_RETRIES:
+                        yield response
+                        return
+                    delay = self._retry_after(response.headers.get('Retry-After'), attempt)
+            self.logger.debug("TMDb rate limit hit; retrying in %.1fs (attempt %d of %d)",
+                              delay, attempt + 1, RATE_LIMIT_RETRIES)
+            await asyncio.sleep(delay)
 
     async def _fetch_recommendations(self, content_id, content_type, dry_run=False):
         """
@@ -104,11 +148,20 @@ class TMDbClient(BaseHTTPClient):
             )
             runtime = None
             imdb_id = None
+            details = None
 
             # Only make detail API calls when the item passes core filters or we're in
             # dry-run mode (so we can show runtime/IMDB results for passing items).
             if needs_detail_call and (core_passed or dry_run):
                 details = await self._get_item_details(item['id'], content_type)
+                if details is None:
+                    # Fail closed: the detail filters cannot be checked, so the title waits for a later run.
+                    if not dry_run:
+                        self._log_exclusion_reason(item, 'TMDb details unavailable', content_type)
+                        return None
+                    filter_result['details'] = {'passed': False, 'label': 'TMDb details',
+                                                'reason': 'TMDb details unavailable'}
+                    filter_result['passed'] = False
                 runtime = details.get('runtime') if details else None
                 imdb_id = details.get('imdb_id') if details else None
 
@@ -116,13 +169,15 @@ class TMDbClient(BaseHTTPClient):
                 is_first = await self.is_first_movie_in_collection(item['id'], details)
                 if dry_run:
                     filter_result['movie_collection'] = {
-                        'passed': is_first, 'label': 'Movie collection',
-                        'reason': None if is_first else 'Not the first movie in its collection',
+                        'passed': bool(is_first), 'label': 'Movie collection',
+                        'reason': None if is_first else ('Not the first movie in its collection' if is_first is False
+                                                         else 'Collection could not be checked'),
                     }
                     if not is_first:
                         filter_result['passed'] = False
                 elif not is_first:
-                    self._log_exclusion_reason(item, 'not the first movie in its collection', content_type)
+                    self._log_exclusion_reason(item, 'not the first movie in its collection' if is_first is False
+                                               else 'collection could not be checked', content_type)
                     return None
 
             # Runtime check
@@ -236,8 +291,7 @@ class TMDbClient(BaseHTTPClient):
         url = f"{self.tmdb_api_url}/{content_type}/{content_id}/recommendations?api_key={self.api_key}&page={page}"
         self.logger.debug("Fetching TMDb recommendations for %s %s page %s", content_type, content_id, page)
         try:
-            session = await self._get_session()
-            async with session.get(url, timeout=self.REQUEST_TIMEOUT) as response:
+            async with self._tmdb_get(url) as response:
                 if response.status in HTTP_OK:
                     self.logger.debug("Successfully fetched data for page %d", page)
                     return await response.json()
@@ -247,6 +301,33 @@ class TMDbClient(BaseHTTPClient):
             self.logger.error("An error occurred while requesting %s recommendations: %s", content_type, str(e).replace(self.api_key, "***"))
         return None
     
+    async def get_tv_seasons(self, tmdb_id):
+        """Return a show's TVDB id and the episode count of each regular season.
+
+        :param tmdb_id: TMDb id of the show.
+        :return: ``{'tvdb_id': int | None, 'seasons': {season_number: episode_count}}`` (specials,
+            season 0, are left out; an unknown count is None), or None when TMDb did not answer.
+        """
+        url = f"{self.tmdb_api_url}/tv/{int(tmdb_id)}?api_key={self.api_key}&append_to_response=external_ids"
+        try:
+            async with self._tmdb_get(url) as response:
+                if response.status not in HTTP_OK:
+                    self.logger.warning("TMDb returned %d for the seasons of tv:%s", response.status, tmdb_id)
+                    return None
+                data = await response.json()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            self.logger.error("Could not fetch the seasons of tv:%s: %s", tmdb_id,
+                              str(e).replace(self.api_key, "***"))
+            return None
+        seasons = {}
+        for season in data.get('seasons') or []:
+            number = season.get('season_number')
+            if isinstance(number, int) and number > 0:
+                count = season.get('episode_count')
+                seasons[number] = count if isinstance(count, int) else None
+        tvdb_id = (data.get('external_ids') or {}).get('tvdb_id')
+        return {'tvdb_id': tvdb_id if isinstance(tvdb_id, int) else None, 'seasons': seasons}
+
     async def get_metadata(self, tmdb_id, content_type):
         """
         Fetch metadata for a movie or TV show by its TMDb ID.
@@ -259,8 +340,7 @@ class TMDbClient(BaseHTTPClient):
         self.logger.debug("Fetching metadata for %s with ID %s", content_type, tmdb_id)
         
         try:
-            session = await self._get_session()
-            async with session.get(url, timeout=self.REQUEST_TIMEOUT) as details_response:
+            async with self._tmdb_get(url) as details_response:
                 if details_response.status in HTTP_OK:
                     data = await details_response.json()
                     metadata = self._format_result(data, content_type)
@@ -270,7 +350,7 @@ class TMDbClient(BaseHTTPClient):
                     return None
 
             # Fetch images for logo
-            async with session.get(images_url, timeout=self.REQUEST_TIMEOUT) as images_response:
+            async with self._tmdb_get(images_url) as images_response:
                 if images_response.status in HTTP_OK:
                     images_data = await images_response.json()
                     logo_path = pick_logo(images_data.get("logos"))
@@ -454,40 +534,37 @@ class TMDbClient(BaseHTTPClient):
 
         :param content_id: The TMDb ID of the content item.
         :param content_type: Either 'movie' or 'tv'.
-        :return: dict with 'runtime' (int|None) and 'imdb_id' (str|None), or empty dict on error.
+        :return: dict with 'runtime' (int|None) and 'imdb_id' (str|None), or None when TMDb
+            could not be read, so callers can tell missing data from a failed lookup.
         """
         append_keywords = '&append_to_response=keywords' if self.excluded_keyword_ids else ''
         url = f"{self.tmdb_api_url}/{content_type}/{content_id}?api_key={self.api_key}{append_keywords}"
         self.logger.debug("Fetching details for %s ID %s", content_type, content_id)
         try:
-            session = await self._get_session()
-            async with session.get(url, timeout=self.REQUEST_TIMEOUT) as response:
-                if response.status in HTTP_OK:
-                    data = await response.json()
-                    if content_type == 'movie':
-                        return {
-                            'runtime': data.get('runtime'),
-                            'imdb_id': data.get('imdb_id'),
-                            'belongs_to_collection': data.get('belongs_to_collection'),
-                            'keywords': data.get('keywords', {}).get('keywords', []),
-                        }
-                    else:
-                        run_times = data.get('episode_run_time', [])
-                        runtime = run_times[0] if run_times else None
-                        # TV details don't include imdb_id; fetch from external_ids
-                        imdb_id = await self._get_tv_imdb_id(content_id)
-                        return {
-                            'runtime': runtime,
-                            'imdb_id': imdb_id,
-                            'keywords': data.get('keywords', {}).get('results', []),
-                        }
-                else:
+            async with self._tmdb_get(url) as response:
+                if response.status not in HTTP_OK:
                     self.logger.warning("Failed to fetch details for %s ID %s: HTTP %d",
                                         content_type, content_id, response.status)
+                    return None
+                data = await response.json()
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
             self.logger.warning("Error fetching details for %s ID %s: %s",
                                 content_type, content_id, str(e).replace(self.api_key, "***"))
-        return {}
+            return None
+        if content_type == 'movie':
+            return {
+                'runtime': data.get('runtime'),
+                'imdb_id': data.get('imdb_id'),
+                'belongs_to_collection': data.get('belongs_to_collection'),
+                'keywords': data.get('keywords', {}).get('keywords', []),
+            }
+        run_times = data.get('episode_run_time', [])
+        return {
+            'runtime': run_times[0] if run_times else None,
+            # TV details don't include imdb_id; fetched outside the block above so it takes its own slot
+            'imdb_id': await self._get_tv_imdb_id(content_id),
+            'keywords': data.get('keywords', {}).get('results', []),
+        }
 
     def _get_excluded_keywords(self, details):
         """Return selected TMDb keywords present in a details response."""
@@ -495,9 +572,15 @@ class TMDbClient(BaseHTTPClient):
         return [keyword for keyword in keywords if keyword.get('id') in self.excluded_keyword_ids]
 
     async def is_first_movie_in_collection(self, movie_id, details=None):
-        """Return True for standalone movies or the earliest released collection entry."""
+        """Return True for standalone movies or the earliest released collection entry.
+
+        :return: True or False, or None when TMDb could not be read. Callers treat None as
+            "not first" (fail closed), so a rate-limited lookup never lets a sequel through.
+        """
         details = details or await self._get_item_details(movie_id, 'movie')
-        collection = details.get('belongs_to_collection') if details else None
+        if not details:
+            return None
+        collection = details.get('belongs_to_collection')
         if not collection:
             return True
 
@@ -505,13 +588,14 @@ class TMDbClient(BaseHTTPClient):
         if collection_id not in self._collection_first_movie_ids:
             url = f"{self.tmdb_api_url}/collection/{collection_id}?api_key={self.api_key}"
             try:
-                session = await self._get_session()
-                async with session.get(url, timeout=self.REQUEST_TIMEOUT) as response:
+                async with self._tmdb_get(url) as response:
                     if response.status not in HTTP_OK:
-                        return True
+                        self.logger.warning("Failed to fetch collection %s: HTTP %d", collection_id, response.status)
+                        return None
                     parts = (await response.json()).get('parts', [])
             except (aiohttp.ClientError, asyncio.TimeoutError):
-                return True
+                self.logger.warning("Error fetching collection %s", collection_id)
+                return None
 
             released = [
                 part for part in parts
@@ -535,8 +619,7 @@ class TMDbClient(BaseHTTPClient):
         url = f"{self.tmdb_api_url}/tv/{tv_id}/external_ids?api_key={self.api_key}"
         self.logger.debug("Fetching external IDs for TV ID %s", tv_id)
         try:
-            session = await self._get_session()
-            async with session.get(url, timeout=self.REQUEST_TIMEOUT) as response:
+            async with self._tmdb_get(url) as response:
                 if response.status in HTTP_OK:
                     data = await response.json()
                     return data.get('imdb_id')
@@ -703,8 +786,7 @@ class TMDbClient(BaseHTTPClient):
         url = f"{self.tmdb_api_url}/find/{tvdb_id}?api_key={self.api_key}&external_source=tvdb_id"
         self.logger.debug("Finding TMDb ID for TVDb ID %s", tvdb_id)
         try:
-            session = await self._get_session()
-            async with session.get(url, timeout=self.REQUEST_TIMEOUT) as response:
+            async with self._tmdb_get(url) as response:
                 if response.status in HTTP_OK:
                     data = await response.json()
                     if 'tv_results' in data and data['tv_results']:
@@ -743,8 +825,7 @@ class TMDbClient(BaseHTTPClient):
         excluded_ids = {str(e['provider_id']) for e in self.excluded_streaming_services}
 
         try:
-            session = await self._get_session()
-            async with session.get(url, timeout=self.REQUEST_TIMEOUT) as response:
+            async with self._tmdb_get(url) as response:
                 if response.status in HTTP_OK:
                     data = await response.json()
                     if "results" in data and self.region_provider in data["results"]:
@@ -828,8 +909,7 @@ class TMDbClient(BaseHTTPClient):
     async def _execute_search(self, url, content_type):
         """Helper to execute search and format results."""
         try:
-            session = await self._get_session()
-            async with session.get(url, timeout=self.REQUEST_TIMEOUT) as response:
+            async with self._tmdb_get(url) as response:
                 if response.status in HTTP_OK:
                     data = await response.json()
                     results = []

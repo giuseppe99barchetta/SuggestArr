@@ -572,10 +572,11 @@ class BaseMediaHandler(ABC):
 
             if isinstance(getattr(self.tmdb_client, 'excluded_keyword_ids', None), set) and self.tmdb_client.excluded_keyword_ids:
                 details = await self.tmdb_client._get_item_details(best_match['id'], item_type)
-                if self.tmdb_client._get_excluded_keywords(details):
+                if details is None or self.tmdb_client._get_excluded_keywords(details):
                     self.logger.info(
-                        "Skipping LLM %s recommendation '%s': excluded TMDb keyword",
+                        "Skipping LLM %s recommendation '%s': %s",
                         item_type, best_match.get('title') or best_match.get('name') or 'Unknown',
+                        'TMDb details unavailable' if details is None else 'excluded TMDb keyword',
                     )
                     continue
 

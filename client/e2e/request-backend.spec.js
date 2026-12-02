@@ -41,31 +41,38 @@ async function preview(page, { modules, mount, extraApi = {} }) {
   return errors;
 }
 
-const whatsNew = (page) => preview(page, {
+const whatsNew = (page, entry) => preview(page, {
   modules: `import Dialog from '/src/components/WhatsNewDialog.vue';
     import {WHATS_NEW} from '/src/data/releaseNotes.js';`,
-  mount: `h(Dialog,{entry:WHATS_NEW,onClose:()=>window.events.push('close')})`,
+  mount: `h(Dialog,{entry:${entry ? JSON.stringify(entry) : 'WHATS_NEW'},onClose:()=>window.events.push('close')})`,
 });
+
+// A fixed note, so navigation is tested without depending on the release being prepared.
+const headings = ['First change', 'Second change', 'Third change'];
+const NOTE = {
+  id: 'e2e', title: 'E2E release',
+  slides: headings.map((heading, i) => ({ icon: 'fa-star', tone: ['brand', 'good', 'caution'][i], heading, text: `${heading} text.`, points: ['A point.'] })),
+};
 
 for (const width of [1440, 390]) {
   test(`What's new popup steps through the slides at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
-    const errors = await whatsNew(page);
+    const errors = await whatsNew(page, NOTE);
     const dialog = page.getByRole('dialog');
-    const headings = ['Choose where requests go', 'Know when it is ready', 'Replacements and cleanup', 'Profiles and pause, per job', 'Clear the queue in one click'];
+    const total = headings.length;
     await expect(dialog.getByRole('button', { name: 'Back' })).toHaveCount(0);
     for (const [index, heading] of headings.entries()) {
       if (index) await dialog.getByRole('button', { name: 'Next' }).click();
       await expect(dialog.getByRole('heading', { name: heading })).toBeVisible();
-      await expect(dialog.getByText(`What's new · ${index + 1} of 5`)).toBeVisible();
+      await expect(dialog.getByText(`What's new · ${index + 1} of ${total}`)).toBeVisible();
       await page.waitForTimeout(400); // let the slide transition finish before the screenshot
       await page.screenshot({ path: testInfo.outputPath(`whats-new-${index + 1}-${width}.png`) });
     }
     await expect(dialog.getByRole('button', { name: 'Next' })).toHaveCount(0);
     await page.keyboard.press('ArrowLeft');
-    await expect(dialog.getByRole('heading', { name: 'Profiles and pause, per job' })).toBeVisible();
-    await dialog.getByRole('button', { name: /Go to slide 1 of 5/ }).click();
-    await expect(dialog.getByRole('heading', { name: 'Choose where requests go' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: headings[total - 2] })).toBeVisible();
+    await dialog.getByRole('button', { name: new RegExp(`Go to slide 1 of ${total}`) }).click();
+    await expect(dialog.getByRole('heading', { name: headings[0] })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect.poll(() => page.evaluate(() => window.events)).toContain('close'); // native <dialog> fires close async
     expect(errors).toEqual([]);
