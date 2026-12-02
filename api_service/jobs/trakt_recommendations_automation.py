@@ -413,6 +413,9 @@ class TraktRecommendationsAutomation:
         )
         if needs_detail_call:
             extra = await self.tmdb_client._get_item_details(tmdb_id, media_type)
+            if extra is None:
+                self.logger.debug("Skipping %s: TMDb details unavailable", item.get("title"))
+                return None
             runtime = extra.get("runtime") if extra else None
             imdb_id = extra.get("imdb_id") if extra else None
 

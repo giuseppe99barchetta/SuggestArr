@@ -12,6 +12,7 @@ Covers:
 - search_movie() / search_tv(): success, empty, network error
 """
 
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -305,12 +306,12 @@ class TestGetItemDetails(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['runtime'], 45)
         self.assertEqual(result['imdb_id'], 'tt0903747')
 
-    async def test_returns_empty_dict_on_http_error(self):
+    async def test_returns_none_on_http_error(self):
         resp = _mock_response(404)
         session = _mock_session(resp)
         with patch.object(self.client, '_get_session', AsyncMock(return_value=session)):
             result = await self.client._get_item_details(999, 'movie')
-        self.assertEqual(result, {})
+        self.assertIsNone(result)
 
 
 class TestMovieCollectionFilter(unittest.IsolatedAsyncioTestCase):
@@ -331,6 +332,80 @@ class TestMovieCollectionFilter(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await client.is_first_movie_in_collection(
             10, {'belongs_to_collection': None}
         ))
+
+
+class TestRateLimitFailsClosed(unittest.IsolatedAsyncioTestCase):
+    """Issue #585: a 429 must not let a sequel or a filtered title through."""
+
+    async def test_unknown_collection_is_not_first(self):
+        client = _make_client(only_first_movie_in_collection=True)
+        with patch.object(client, '_get_item_details', AsyncMock(return_value=None)):
+            self.assertIsNone(await client.is_first_movie_in_collection(10))
+        with patch.object(client, '_get_session', AsyncMock(return_value=_mock_session(_mock_response(500)))):
+            self.assertIsNone(await client.is_first_movie_in_collection(10, {'belongs_to_collection': {'id': 5}}))
+
+    async def test_recommendation_without_details_is_skipped(self):
+        for kwargs in ({'only_first_movie_in_collection': True},
+                       {'filter_keywords_exclude': [{'id': 1253, 'name': 'bollywood'}]}):
+            client = _make_client(**kwargs)
+            with patch.object(client, '_fetch_page_data', AsyncMock(return_value={'results': [_MOVIE_ITEM]})),                  patch.object(client, '_get_item_details', AsyncMock(return_value=None)):
+                self.assertEqual(await client._fetch_recommendations(1, 'movie'), [], kwargs)
+
+    async def test_dry_run_reports_unavailable_details(self):
+        client = _make_client(only_first_movie_in_collection=True)
+        with patch.object(client, '_fetch_page_data', AsyncMock(return_value={'results': [_MOVIE_ITEM]})),              patch.object(client, '_get_item_details', AsyncMock(return_value=None)):
+            [result] = await client._fetch_recommendations(1, 'movie', dry_run=True)
+        self.assertFalse(result['filter_results']['passed'])
+        self.assertEqual(result['filter_results']['movie_collection']['reason'], 'Collection could not be checked')
+
+    async def test_429_is_retried_after_retry_after(self):
+        client = _make_client()
+        limited = _mock_response(429)
+        limited.headers = {'Retry-After': '2'}
+        session = MagicMock()
+        session.get = MagicMock(side_effect=[limited, _mock_response(200, {'runtime': 90})])
+        sleep = AsyncMock()
+        with patch.object(client, '_get_session', AsyncMock(return_value=session)),              patch('api_service.services.tmdb.tmdb_client.asyncio.sleep', sleep):
+            result = await client._get_item_details(101, 'movie')
+        self.assertEqual(result['runtime'], 90)
+        sleep.assert_awaited_once_with(2.0)
+
+    async def test_429_gives_up_after_the_retries(self):
+        client = _make_client()
+        limited = _mock_response(429)
+        limited.headers = {}
+        session = _mock_session(limited)
+        with patch.object(client, '_get_session', AsyncMock(return_value=session)),              patch('api_service.services.tmdb.tmdb_client.asyncio.sleep', AsyncMock()):
+            self.assertIsNone(await client._get_item_details(101, 'movie'))
+        self.assertEqual(session.get.call_count, 4)
+
+    def test_retry_after_is_capped(self):
+        self.assertEqual(TMDbClient._retry_after('600', 0), 10)
+        self.assertEqual(TMDbClient._retry_after(None, 2), 4)
+
+    async def test_concurrent_requests_are_capped(self):
+        client = _make_client()
+        active = peak = 0
+
+        class _Slow:
+            status = 200
+            async def __aenter__(self):
+                nonlocal active, peak
+                active += 1
+                peak = max(peak, active)
+                await asyncio.sleep(0.01)
+                return self
+            async def __aexit__(self, *_):
+                nonlocal active
+                active -= 1
+            async def json(self):
+                return {}
+
+        session = MagicMock()
+        session.get = MagicMock(side_effect=lambda *a, **k: _Slow())
+        with patch.object(client, '_get_session', AsyncMock(return_value=session)):
+            await asyncio.gather(*[client._get_item_details(i, 'movie') for i in range(30)])
+        self.assertLessEqual(peak, 8)
 
 
 # ---------------------------------------------------------------------------
