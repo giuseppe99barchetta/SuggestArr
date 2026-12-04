@@ -386,6 +386,55 @@ class TestFetchLibraryItems(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(results_by_library['movie'][0]['tmdb_id'], '808')
 
+    async def test_fetches_every_page_with_container_params(self):
+        client = _make_client()
+        client.LIBRARY_PAGE_SIZE = 2
+        pages = [
+            [{'type': 'movie', 'Guid': [{'id': 'tmdb://1'}]}, {'type': 'movie', 'Guid': [{'id': 'tmdb://2'}]}],
+            [{'type': 'movie', 'Guid': [{'id': 'tmdb://3'}]}],
+        ]
+        session = MagicMock()
+        session.get = MagicMock(side_effect=[
+            _text_response(200, {'MediaContainer': {'totalSize': 3, 'Metadata': page}}) for page in pages
+        ])
+        results_by_library = {}
+
+        await client._fetch_library_items(session, {'key': '1', 'title': 'Movies'}, results_by_library)
+
+        self.assertEqual([i['tmdb_id'] for i in results_by_library['movie']], ['1', '2', '3'])
+        sent = [c.kwargs['params'] for c in session.get.call_args_list]
+        self.assertEqual([p['X-Plex-Container-Start'] for p in sent], [0, 2])
+        self.assertTrue(all(p['X-Plex-Container-Size'] == 2 and p['includeGuids'] == 1 for p in sent))
+
+    async def test_stops_on_empty_page_without_total(self):
+        client = _make_client()
+        client.LIBRARY_PAGE_SIZE = 1
+        session = MagicMock()
+        session.get = MagicMock(side_effect=[
+            _text_response(200, {'MediaContainer': {'Metadata': [{'type': 'movie'}]}}),
+            _text_response(200, {'MediaContainer': {}}),
+        ])
+        results_by_library = {}
+
+        await client._fetch_library_items(session, {'key': '1', 'title': 'Movies'}, results_by_library)
+
+        self.assertEqual(len(results_by_library['movie']), 1)
+        self.assertEqual(session.get.call_count, 2)
+
+    async def test_later_page_failure_drops_library(self):
+        client = _make_client()
+        client.LIBRARY_PAGE_SIZE = 1
+        session = MagicMock()
+        session.get = MagicMock(side_effect=[
+            _text_response(200, {'MediaContainer': {'totalSize': 2, 'Metadata': [{'type': 'movie'}]}}),
+            _error_response(500),
+        ])
+        results_by_library = {}
+
+        await client._fetch_library_items(session, {'key': '1', 'title': 'Movies'}, results_by_library)
+
+        self.assertEqual(results_by_library, {})
+
 
 # ---------------------------------------------------------------------------
 # _safe_json_decode

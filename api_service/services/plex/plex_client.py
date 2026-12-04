@@ -35,6 +35,7 @@ class PlexClient(BaseHTTPClient):
     """
 
     FRIENDS_URL = 'https://plex.tv/api/users/'
+    LIBRARY_PAGE_SIZE = 200
 
     def __init__(self, token, api_url=None, max_content=10, library_ids=None, client_id=None, user_ids=None):
         """
@@ -394,44 +395,57 @@ class PlexClient(BaseHTTPClient):
             return
     
         url = f"{self.api_url}/library/sections/{library_id}/all"
-        params = {"includeGuids": 1}
 
         try:
             safe_headers = {k: '***' if k == 'X-Plex-Token' else v for k, v in self.headers.items()}
-            self.logger.debug(f"Requesting URL: {url} with headers: {safe_headers}, params: {params} and timeout: {self.REQUEST_TIMEOUT}")
-            async with session.get(url, headers=self.headers, params=params, timeout=self.REQUEST_TIMEOUT) as response:
-                if response.status == 200:
-                    library_items = await self._safe_json_decode(response)
-                    items = library_items.get('MediaContainer', {}).get('Metadata', [])
+            items = []
+            start = 0
+            while True:
+                params = {
+                    "includeGuids": 1,
+                    "X-Plex-Container-Start": start,
+                    "X-Plex-Container-Size": self.LIBRARY_PAGE_SIZE,
+                }
+                self.logger.debug(f"Requesting URL: {url} with headers: {safe_headers}, params: {params} and timeout: {self.REQUEST_TIMEOUT}")
+                async with session.get(url, headers=self.headers, params=params, timeout=self.REQUEST_TIMEOUT) as response:
+                    if response.status != 200:
+                        # Drop the library rather than report a partial one as complete.
+                        self.logger.error("Failed to get items for library %s: %d", library_name, response.status)
+                        return
+                    container = (await self._safe_json_decode(response)).get('MediaContainer', {})
 
-                    if isinstance(items, list):
-                        # Extract TMDB ID for each element in list
-                        processed_items = []
-                        library_type = None
-                        for item in items:
-                            current_item_type = item.get('type')
-                            library_type = 'tv' if current_item_type == 'show' else 'movie'
-                            
-                            # Extract TMDB ID from Guids if present (bulk fetch)
-                            guids = item.get('Guid', [])
-                            tmdb_id = None
-                            for guid in guids:
-                                tmdb_id = normalize_guid_provider_id(guid.get('id', ''), 'tmdb')
-                                if tmdb_id:
-                                    break
-                            
-                            if tmdb_id:
-                                item['tmdb_id'] = tmdb_id
-                            processed_items.append(item)
+                page = container.get('Metadata', [])
+                if not isinstance(page, list):
+                    self.logger.error(f"Expected list for items, got {type(page)}")
+                    return
+                items.extend(page)
+                start += len(page)
+                total = container.get('totalSize')
+                if not page or len(page) < self.LIBRARY_PAGE_SIZE or (isinstance(total, int) and start >= total):
+                    break
 
-                        if library_type:
-                            results_by_library.setdefault(library_type, []).extend(processed_items)
-                        self.logger.info(f"Retrieved {len(processed_items)} items in {library_name} with TMDB IDs")
+            # Extract TMDB ID for each element in list
+            processed_items = []
+            library_type = None
+            for item in items:
+                current_item_type = item.get('type')
+                library_type = 'tv' if current_item_type == 'show' else 'movie'
 
-                    else:
-                        self.logger.error(f"Expected list for items, got {type(items)}")
-                else:
-                    self.logger.error("Failed to get items for library %s: %d", library_name, response.status)
+                # Extract TMDB ID from Guids if present (bulk fetch)
+                guids = item.get('Guid', [])
+                tmdb_id = None
+                for guid in guids:
+                    tmdb_id = normalize_guid_provider_id(guid.get('id', ''), 'tmdb')
+                    if tmdb_id:
+                        break
+
+                if tmdb_id:
+                    item['tmdb_id'] = tmdb_id
+                processed_items.append(item)
+
+            if library_type:
+                results_by_library.setdefault(library_type, []).extend(processed_items)
+            self.logger.info(f"Retrieved {len(processed_items)} items in {library_name} with TMDB IDs")
 
         except aiohttp.ClientError as e:
             self.logger.error(f"Client error for library {library_name}: {e}")
