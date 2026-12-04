@@ -421,7 +421,13 @@ class PlexClient(BaseHTTPClient):
                 items.extend(page)
                 start += len(page)
                 total = container.get('totalSize')
-                if not page or len(page) < self.LIBRARY_PAGE_SIZE or (isinstance(total, int) and start >= total):
+                # Stop on an empty page, or if the server ignored the page size and sent everything.
+                if not page or len(page) > self.LIBRARY_PAGE_SIZE:
+                    break
+                if isinstance(total, int):
+                    if start >= total:
+                        break
+                elif len(page) < self.LIBRARY_PAGE_SIZE:
                     break
 
             # Extract TMDB ID for each element in list

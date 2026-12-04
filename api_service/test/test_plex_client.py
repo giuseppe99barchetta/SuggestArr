@@ -412,7 +412,7 @@ class TestFetchLibraryItems(unittest.IsolatedAsyncioTestCase):
         session = MagicMock()
         session.get = MagicMock(side_effect=[
             _text_response(200, {'MediaContainer': {'Metadata': [{'type': 'movie'}]}}),
-            _text_response(200, {'MediaContainer': {}}),
+            _text_response(200, {'MediaContainer': {'Metadata': []}}),
         ])
         results_by_library = {}
 
@@ -420,6 +420,35 @@ class TestFetchLibraryItems(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(results_by_library['movie']), 1)
         self.assertEqual(session.get.call_count, 2)
+
+    async def test_short_page_with_larger_total_keeps_paging(self):
+        client = _make_client()
+        client.LIBRARY_PAGE_SIZE = 2
+        session = MagicMock()
+        session.get = MagicMock(side_effect=[
+            _text_response(200, {'MediaContainer': {'totalSize': 3, 'Metadata': [{'type': 'movie'}]}}),
+            _text_response(200, {'MediaContainer': {'totalSize': 3, 'Metadata': [{'type': 'movie'}, {'type': 'movie'}]}}),
+        ])
+        results_by_library = {}
+
+        await client._fetch_library_items(session, {'key': '1', 'title': 'Movies'}, results_by_library)
+
+        self.assertEqual(len(results_by_library['movie']), 3)
+        self.assertEqual([c.kwargs['params']['X-Plex-Container-Start'] for c in session.get.call_args_list], [0, 1])
+
+    async def test_stops_when_server_ignores_page_size(self):
+        client = _make_client()
+        client.LIBRARY_PAGE_SIZE = 1
+        session = MagicMock()
+        session.get = MagicMock(side_effect=[
+            _text_response(200, {'MediaContainer': {'Metadata': [{'type': 'movie'}] * 3}}),
+        ])
+        results_by_library = {}
+
+        await client._fetch_library_items(session, {'key': '1', 'title': 'Movies'}, results_by_library)
+
+        self.assertEqual(len(results_by_library['movie']), 3)
+        self.assertEqual(session.get.call_count, 1)
 
     async def test_later_page_failure_drops_library(self):
         client = _make_client()
