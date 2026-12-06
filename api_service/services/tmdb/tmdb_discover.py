@@ -343,6 +343,8 @@ class TMDbDiscover:
         - with_genres: Include genres (comma-separated IDs)
         - without_genres: Exclude genres (comma-separated IDs)
         - with_original_language: Language code (en, it, ja, etc.)
+        - watch_region: ISO 3166-1 country code for streaming providers
+        - with_watch_providers: Providers to exclude in the selected region
         - sort_by: Sort order (popularity.desc, vote_average.desc, etc.)
         - include_adult: Include adult content (default False)
 
@@ -438,6 +440,23 @@ class TMDbDiscover:
                     continue
             if keyword_ids:
                 params['without_keywords'] = ','.join(dict.fromkeys(keyword_ids))
+
+        watch_region = filters.get('watch_region')
+        if isinstance(watch_region, str):
+            region = watch_region.strip()
+            if len(region) == 2 and region.isascii() and region.isalpha():
+                params['watch_region'] = region.upper()
+
+        excluded_providers = filters.get('with_watch_providers')
+        if 'watch_region' in params and isinstance(excluded_providers, list):
+            provider_ids = []
+            for provider in excluded_providers:
+                provider_id = provider.get('provider_id') if isinstance(provider, dict) else provider
+                provider_id = str(provider_id).strip()
+                if provider_id.isascii() and provider_id.isdecimal():
+                    provider_ids.append(provider_id)
+            if provider_ids:
+                params['without_watch_providers'] = '|'.join(dict.fromkeys(provider_ids))
 
         # Default sort if not specified
         if 'sort_by' not in params:
