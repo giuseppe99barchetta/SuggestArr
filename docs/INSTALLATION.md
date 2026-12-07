@@ -218,6 +218,7 @@ For streaming availability filters:
 - Set `FILTER_REGION_PROVIDER` to your country code, such as `US`, `IT`, or `GB`.
 - Select streaming services you already have.
 - Keep `FILTER_INCLUDE_TVOD=false` unless you also want rent/buy availability excluded.
+- Discover jobs ask TMDb to leave out the excluded services, which covers subscription, rent and buy alike, so they have no rent/buy option. Exclude rent/buy stores such as Apple TV or Amazon Video only if you want to skip titles sold there.
 
 ### Jobs
 

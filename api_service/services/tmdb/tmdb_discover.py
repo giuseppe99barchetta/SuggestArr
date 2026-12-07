@@ -344,7 +344,9 @@ class TMDbDiscover:
         - without_genres: Exclude genres (comma-separated IDs)
         - with_original_language: Language code (en, it, ja, etc.)
         - watch_region: ISO 3166-1 country code for streaming providers
-        - with_watch_providers: Providers to exclude in the selected region
+        - with_watch_providers: Providers to exclude in the selected region, sent as
+          without_watch_providers. TMDb matches every availability type, so rent/buy
+          counts too and include_tvod does not apply.
         - sort_by: Sort order (popularity.desc, vote_average.desc, etc.)
         - include_adult: Include adult content (default False)
 
