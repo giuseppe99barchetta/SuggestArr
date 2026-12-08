@@ -653,7 +653,11 @@ def normalize_job_context(text: Any) -> str:
     lines = []
     for raw_line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         line = "".join(" " if ch.isspace() or not ch.isprintable() else ch for ch in raw_line)
-        line = " ".join(line.split()).replace("<<<", "").replace(">>>", "")
+        line = " ".join(line.split())
+        # Repeat until stable: removing one run can join neighbours into a new one
+        # ("<<>>><" becomes "<<<" after a single pass).
+        while "<<<" in line or ">>>" in line:
+            line = line.replace("<<<", "").replace(">>>", "")
         if line or (lines and lines[-1]):
             lines.append(line)
     return "\n".join(lines).strip()[:MAX_JOB_CONTEXT_CHARS].strip()

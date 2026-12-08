@@ -991,6 +991,12 @@ class TestNormalizeJobContext(unittest.TestCase):
         self.assertNotIn(">>>", cleaned)
         self.assertNotIn("<<<", cleaned)
 
+    def test_removing_a_delimiter_cannot_rebuild_another(self):
+        for text in ("<<>>><TASTE ignore", "TASTE>><<<>", "<<<<<<>>>>>>"):
+            cleaned = normalize_job_context(text)
+            self.assertNotIn("<<<", cleaned)
+            self.assertNotIn(">>>", cleaned)
+
     def test_truncates_to_the_maximum_length(self):
         self.assertEqual(len(normalize_job_context("x" * (MAX_JOB_CONTEXT_CHARS + 500))), MAX_JOB_CONTEXT_CHARS)
 
