@@ -11,6 +11,23 @@
       <InfoTip class="mt-0.5" text="Your configured LLM reads the whole watch history and picks titles itself, instead of the standard TMDb “similar titles” search." />
     </div>
 
+    <!-- Free-text taste description for AI mode -->
+    <div v-if="llmConfigured && localFilters.use_llm" class="flex flex-col gap-1.5">
+      <div class="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-ink-2">
+        <label for="llm-context">Taste context</label>
+        <InfoTip text="Describe what this job should look for: filmmakers you love, tone, moods, things to avoid. The AI weighs it heavily alongside the watch history. Your filters still decide what gets requested." />
+        <span class="ml-auto font-mono text-ink-3">{{ (localFilters.llm_context || '').length }} / {{ llmContextMax }}</span>
+      </div>
+      <textarea
+        id="llm-context"
+        v-model="localFilters.llm_context"
+        rows="5"
+        :maxlength="llmContextMax"
+        class="ui-input h-auto resize-y py-2.5 text-[0.8125rem] leading-relaxed"
+        placeholder="Directors I love: David Lynch, Roy Andersson, Yorgos Lanthimos&#10;Tone: deadpan, absurd, dream logic&#10;Avoid: franchise films, feel-good crowd-pleasers"
+      ></textarea>
+    </div>
+
     <div class="grid gap-x-6 gap-y-1 sm:grid-cols-2">
       <div v-for="toggle in behaviorToggles" :key="toggle.key" class="flex items-center gap-1.5 py-1.5">
         <BaseCheckbox v-model="localFilters[toggle.key]" :disabled="toggle.tracker && !trackerUsable(toggle.tracker)">
@@ -52,8 +69,12 @@ import BaseCheckbox from '@/components/common/BaseCheckbox.vue';
 import InfoTip from '@/components/ui/InfoTip.vue';
 import { trackerState, trackerWarning, trackerUsers } from './trackerState.js';
 
+// Matches MAX_JOB_CONTEXT_CHARS in api_service/services/llm/llm_service.py.
+const LLM_CONTEXT_MAX = 2000;
+
 const DEFAULTS = {
   use_llm: false,
+  llm_context: '',
   max_similar_movie: 5,
   max_similar_tv: 2,
   max_content: 10,
@@ -88,6 +109,7 @@ export default {
   data() {
     return {
       localFilters: { ...DEFAULTS },
+      llmContextMax: LLM_CONTEXT_MAX,
       isUpdatingFromParent: false,
       traktConfigured: false,
       traktMediaUsers: [],

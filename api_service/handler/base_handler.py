@@ -94,7 +94,9 @@ class BaseMediaHandler(ABC):
         self._feedback_signal_cache = {}
         self._feedback_owner_cache = {}
         self.simkl_augmentor = simkl_augmentor
-        
+        # Free-text taste description from the recommendation job; only the LLM path reads it.
+        self.llm_context = None
+
         # Determine LLM mode
         if use_llm is not None:
             self.use_llm = use_llm
@@ -516,6 +518,7 @@ class BaseMediaHandler(ABC):
             max_results,
             item_type,
             taste_profile=self._taste_profile(item_type, user),
+            job_context=self.llm_context,
             filters={
                 "with_original_language": self.tmdb_client.language_filter,
                 "release_year_gte": self.tmdb_client.release_year_filter,

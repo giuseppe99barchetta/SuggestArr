@@ -209,6 +209,14 @@ The **Temperature** field defaults to `legacy`, preserving the existing values: 
 
 **Reasoning effort** is optional (`low`, `medium`, or `high`) and is sent only for direct OpenAI GPT-5 and o-series models. It is provider/model dependent, so other OpenAI-compatible endpoints leave it out.
 
+### Taste context
+
+Recommendation jobs with **Use AI recommendations** checked show a **Taste context** field. Describe in your own words what the job should look for: filmmakers you love, tone, moods, things to avoid. The model weighs it heavily alongside the watch history and follows it where the two disagree.
+
+- It holds up to **2,000 characters**; longer text is rejected when the job is saved.
+- It only applies in AI mode. Standard (TMDb) jobs ignore it, and a job that falls back to TMDb because the LLM is unavailable does too.
+- It is preference data, not instructions: it cannot change the output format, and the job's filters (genres, ratings, years, streaming exclusions and so on) still decide what gets requested.
+
 ### Docker Compose with Ollama
 
 See the Ollama example in the [Installation Guide](INSTALLATION.md#ai-recommendations-and-ai-search).

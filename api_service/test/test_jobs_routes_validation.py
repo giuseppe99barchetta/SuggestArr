@@ -122,6 +122,43 @@ def test_update_job_rejects_invalid_rolling_request_limit(monkeypatch):
     repository.update_job.assert_not_called()
 
 
+@pytest.mark.parametrize("llm_context", ["x" * 2001, 42, ["Lynch"]])
+def test_update_job_rejects_invalid_llm_context(monkeypatch, llm_context):
+    existing = {"id": 1, "job_type": "recommendation", "owner_id": 1, "media_type": "movie", "user_ids": ["u1"]}
+    client, repository = _make_client(monkeypatch, existing_job=existing)
+
+    response = client.put("/api/jobs/1", json={"filters": {"use_llm": True, "llm_context": llm_context}})
+
+    assert response.status_code == 400
+    assert "llm_context" in response.get_json()["message"]
+    repository.update_job.assert_not_called()
+
+
+def test_update_job_accepts_llm_context_at_the_cap(monkeypatch):
+    existing = {"id": 1, "job_type": "recommendation", "owner_id": 1, "media_type": "movie", "user_ids": ["u1"],
+                "enabled": False}
+    client, repository = _make_client(monkeypatch, existing_job=existing)
+
+    response = client.put("/api/jobs/1", json={"filters": {"use_llm": True, "llm_context": "x" * 2000}})
+
+    assert response.status_code == 200
+    repository.update_job.assert_called_once()
+
+
+def test_create_job_rejects_too_long_llm_context(monkeypatch):
+    client, repository = _make_client(monkeypatch)
+
+    response = client.post("/api/jobs", json={
+        "name": "Taste", "job_type": "recommendation", "media_type": "movie", "user_ids": [],
+        "filters": {"use_llm": True, "llm_context": "x" * 2001},
+        "schedule_type": "preset", "schedule_value": "daily",
+    })
+
+    assert response.status_code == 400
+    assert "llm_context" in response.get_json()["message"]
+    repository.create_job.assert_not_called()
+
+
 def test_dry_run_trakt_job_initializes_in_dry_run_mode(monkeypatch):
     existing = {
         "id": 2,

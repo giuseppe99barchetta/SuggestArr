@@ -17,20 +17,19 @@ export const RELEASES_URL = 'https://github.com/giuseppe99barchetta/SuggestArr/r
  *     non-admin users.
  */
 export const WHATS_NEW = {
-  id: 'season-followup',
-  title: 'Next seasons, requested for you',
+  id: 'job-taste-context',
+  title: 'Tell the AI what you like',
   slides: [
     {
-      icon: 'fa-forward',
+      icon: 'fa-wand-magic-sparkles',
       tone: 'brand',
-      heading: 'Next-season follow-up',
-      text: 'An optional job requests the next season when people on your media server get close to the end of the current one, and picks up newly announced seasons once they are caught up.',
+      heading: 'Taste context for AI jobs',
+      text: 'Recommendation jobs that use AI now have a Taste context field: describe the filmmakers, tone and moods you want, and what to avoid, in your own words.',
       points: [
-        'Off by default; turn it on in Settings, Advanced.',
-        'Runs every 6 hours on the watch history of all media server accounts.',
-        'Requests go out as the configured Seer user, or straight to Sonarr.',
+        'The AI weighs it heavily alongside the watch history.',
+        'Up to 2,000 characters per job; only used in AI mode.',
+        'Your filters still decide what gets requested.',
       ],
-      adminOnly: true,
     },
   ],
 };
