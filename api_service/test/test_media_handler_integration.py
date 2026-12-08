@@ -849,3 +849,32 @@ async def test_recommendation_job_passes_its_taste_context_to_the_llm(monkeypatc
     assert (llm_mock.await_count > 0) is use_llm
     for call_args in llm_mock.await_args_list:
         assert call_args.kwargs.get("job_context") == expected
+
+
+@pytest.mark.asyncio
+async def test_taste_context_applies_when_ai_mode_comes_from_the_global_setting(monkeypatch):
+    """A job without use_llm inherits ENABLE_ADVANCED_ALGORITHM and must still send its taste context."""
+    runtime_config = build_runtime_config("jellyfin")
+    runtime_config["ENABLE_ADVANCED_ALGORITHM"] = True
+    job_data = build_job_data("jellyfin-taste-context-global")
+    job_data["filters"].pop("use_llm", None)
+    job_data["filters"]["llm_context"] = "Directors I love: David Lynch"
+    llm_mock = make_llm_side_effect()
+
+    monkeypatch.setattr(recommendation_module.ConfigService, "get_runtime_config", lambda: deepcopy(runtime_config))
+    monkeypatch.setattr("api_service.handler.base_handler.load_env_vars", lambda: deepcopy(runtime_config))
+    monkeypatch.setattr(recommendation_module, "JobRepository", lambda: FakeJobRepository(job_data))
+    monkeypatch.setattr(recommendation_module, "DatabaseManager", lambda: FakeDatabaseManager())
+    monkeypatch.setattr("api_service.utils.clients.SeerClient", lambda *args, **kwargs: FakeSeerClient())
+    monkeypatch.setattr(recommendation_module, "TMDbClient", lambda *args, **kwargs: FakeTMDbClient())
+    monkeypatch.setattr(recommendation_module, "JellyfinClient", lambda *args, **kwargs: FakeJellyfinClient())
+
+    with patch("api_service.handler.base_handler.get_recommendations_from_history", llm_mock):
+        automation = await RecommendationAutomation.create(job_id=1, dry_run=True)
+        await automation.run(dry_run=True)
+
+    assert automation.media_handler.use_llm is True
+    assert automation.media_handler.llm_context == "Directors I love: David Lynch"
+    assert llm_mock.await_count > 0
+    for call_args in llm_mock.await_args_list:
+        assert call_args.kwargs.get("job_context") == "Directors I love: David Lynch"
