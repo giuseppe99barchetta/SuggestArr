@@ -395,6 +395,17 @@ class RecommendationAutomation:
         else:
             raise ValueError(f"Unsupported service: {selected_service}")
 
+        # Job-level taste description for AI mode (favourite filmmakers, tone, what to avoid).
+        # Read the handler's resolved flag: use_llm=None falls back to ENABLE_ADVANCED_ALGORITHM.
+        if self.media_handler.use_llm:
+            from api_service.services.llm.llm_service import normalize_job_context
+            llm_context = normalize_job_context(job_filters.get('llm_context'))
+            if llm_context:
+                self.media_handler.llm_context = llm_context
+                self.logger.info(
+                    "Job taste context set for AI recommendations (%d characters).", len(llm_context)
+                )
+
     def _get_selected_users(self, job_user_ids: List) -> List[Dict]:
         """
         Get the list of users to process based on job configuration.

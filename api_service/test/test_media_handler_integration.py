@@ -364,8 +364,10 @@ def build_job_data(name):
 
 
 def make_llm_side_effect():
-    async def _side_effect(history_items, max_results, item_type, filters=None, taste_profile=None):
+    async def _side_effect(history_items, max_results, item_type, filters=None, taste_profile=None,
+                           job_context=None):
         assert isinstance(history_items, list)
+        assert job_context is None or isinstance(job_context, str)
         assert max_results > 0
         assert item_type in {"movie", "tv"}
         assert isinstance(filters, dict)
@@ -812,3 +814,67 @@ async def test_plex_seed_reads_epoch_and_falls_back(test_logger, item_dates, exp
     seed = await handler._plex_item_to_seed(item)
 
     assert seed["date"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("use_llm", "llm_context", "expected"),
+    [
+        (True, "Directors I love:\x00 David Lynch\n\n\n\nAvoid: sequels", "Directors I love: David Lynch\n\nAvoid: sequels"),
+        (True, "   ", None),
+        (True, None, None),
+        (False, "Directors I love: David Lynch", None),
+    ],
+)
+async def test_recommendation_job_passes_its_taste_context_to_the_llm(monkeypatch, use_llm, llm_context, expected):
+    runtime_config = build_runtime_config("jellyfin")
+    job_data = build_job_data("jellyfin-taste-context")
+    job_data["filters"]["use_llm"] = use_llm
+    if llm_context is not None:
+        job_data["filters"]["llm_context"] = llm_context
+    llm_mock = make_llm_side_effect()
+
+    monkeypatch.setattr(recommendation_module.ConfigService, "get_runtime_config", lambda: deepcopy(runtime_config))
+    monkeypatch.setattr(recommendation_module, "JobRepository", lambda: FakeJobRepository(job_data))
+    monkeypatch.setattr(recommendation_module, "DatabaseManager", lambda: FakeDatabaseManager())
+    monkeypatch.setattr("api_service.utils.clients.SeerClient", lambda *args, **kwargs: FakeSeerClient())
+    monkeypatch.setattr(recommendation_module, "TMDbClient", lambda *args, **kwargs: FakeTMDbClient())
+    monkeypatch.setattr(recommendation_module, "JellyfinClient", lambda *args, **kwargs: FakeJellyfinClient())
+
+    with patch("api_service.handler.base_handler.get_recommendations_from_history", llm_mock):
+        automation = await RecommendationAutomation.create(job_id=1, dry_run=True)
+        await automation.run(dry_run=True)
+
+    assert automation.media_handler.llm_context == expected
+    assert (llm_mock.await_count > 0) is use_llm
+    for call_args in llm_mock.await_args_list:
+        assert call_args.kwargs.get("job_context") == expected
+
+
+@pytest.mark.asyncio
+async def test_taste_context_applies_when_ai_mode_comes_from_the_global_setting(monkeypatch):
+    """A job without use_llm inherits ENABLE_ADVANCED_ALGORITHM and must still send its taste context."""
+    runtime_config = build_runtime_config("jellyfin")
+    runtime_config["ENABLE_ADVANCED_ALGORITHM"] = True
+    job_data = build_job_data("jellyfin-taste-context-global")
+    job_data["filters"].pop("use_llm", None)
+    job_data["filters"]["llm_context"] = "Directors I love: David Lynch"
+    llm_mock = make_llm_side_effect()
+
+    monkeypatch.setattr(recommendation_module.ConfigService, "get_runtime_config", lambda: deepcopy(runtime_config))
+    monkeypatch.setattr("api_service.handler.base_handler.load_env_vars", lambda: deepcopy(runtime_config))
+    monkeypatch.setattr(recommendation_module, "JobRepository", lambda: FakeJobRepository(job_data))
+    monkeypatch.setattr(recommendation_module, "DatabaseManager", lambda: FakeDatabaseManager())
+    monkeypatch.setattr("api_service.utils.clients.SeerClient", lambda *args, **kwargs: FakeSeerClient())
+    monkeypatch.setattr(recommendation_module, "TMDbClient", lambda *args, **kwargs: FakeTMDbClient())
+    monkeypatch.setattr(recommendation_module, "JellyfinClient", lambda *args, **kwargs: FakeJellyfinClient())
+
+    with patch("api_service.handler.base_handler.get_recommendations_from_history", llm_mock):
+        automation = await RecommendationAutomation.create(job_id=1, dry_run=True)
+        await automation.run(dry_run=True)
+
+    assert automation.media_handler.use_llm is True
+    assert automation.media_handler.llm_context == "Directors I love: David Lynch"
+    assert llm_mock.await_count > 0
+    for call_args in llm_mock.await_args_list:
+        assert call_args.kwargs.get("job_context") == "Directors I love: David Lynch"

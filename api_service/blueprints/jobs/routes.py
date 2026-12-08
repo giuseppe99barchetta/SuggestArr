@@ -15,6 +15,7 @@ from api_service.jobs.job_manager import JobManager
 from api_service.jobs.list_import_automation import ListImportAutomation, execute_list_import_job, validate_list_job
 from api_service.services.public_lists import PublicListError, build_list_client
 from api_service.services.config_service import ConfigService
+from api_service.services.llm.llm_service import MAX_JOB_CONTEXT_CHARS
 from api_service.db.list_import_repository import ListImportRepository, public_import_state
 from api_service.db.recap_repository import watch_provider
 from api_service.jobs.one_time_list_import import start_import
@@ -87,6 +88,23 @@ def _validate_request_limits(data):
             'max_requests_per_user must be between 0 and 1000 and '
             'request_limit_window_hours must be between 1 and 8760'
         )
+
+
+def _validate_llm_context(data):
+    """Check the optional AI taste description stored in a job's filters.
+
+    The prompt builder truncates it anyway; this keeps what the API stores in line
+    with the 2,000-character cap the job form enforces.
+
+    :param data: Request payload of a job create or update.
+    :raises ValueError: When ``filters.llm_context`` is not a string or is too long.
+    """
+    filters = data.get('filters')
+    if not isinstance(filters, dict) or filters.get('llm_context') is None:
+        return
+    context = filters['llm_context']
+    if not isinstance(context, str) or len(context) > MAX_JOB_CONTEXT_CHARS:
+        raise ValueError(f'filters.llm_context must be text of at most {MAX_JOB_CONTEXT_CHARS:,} characters')
 
 
 _SCANNING_JOB_TYPES = ('recommendation', 'trakt_recommendations')
@@ -567,6 +585,7 @@ def create_job():
             return jsonify({'status': 'error', 'message': 'unwatched_suggestion_days must be a positive integer'}), 400
         try:
             _validate_request_limits(data)
+            _validate_llm_context(data)
         except ValueError as exc:
             return jsonify({'status': 'error', 'message': str(exc)}), 400
         
@@ -678,6 +697,7 @@ def update_job(job_id: int):
                 return jsonify({'status': 'error', 'message': 'unwatched_suggestion_days must be a positive integer'}), 400
         try:
             _validate_request_limits(data)
+            _validate_llm_context(data)
         except ValueError as exc:
             return jsonify({'status': 'error', 'message': str(exc)}), 400
         if 'job_type' in data and job_type not in ['discover', 'recommendation', 'trakt_recommendations', 'list_import']:

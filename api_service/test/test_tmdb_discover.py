@@ -16,6 +16,7 @@ Covers:
 import asyncio
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import aiohttp
 
@@ -97,6 +98,23 @@ class TestBuildQueryParams(unittest.TestCase):
             'without_keywords': [{'id': 1253, 'name': 'bollywood'}, {'id': 1253, 'name': 'Bollywood'}]
         })
         self.assertEqual(params['without_keywords'], '1253')
+
+    def test_provider_exclusions_without_region_are_omitted(self):
+        """Do not send provider IDs without the TMDb region they apply to."""
+        params = self.disc._build_query_params({
+            'with_watch_providers': [{'provider_id': 119}],
+        })
+        self.assertNotIn('watch_region', params)
+        self.assertNotIn('without_watch_providers', params)
+
+    def test_region_without_provider_exclusions_is_preserved(self):
+        """Send the region but omit an empty provider filter."""
+        params = self.disc._build_query_params({
+            'watch_region': 'FR',
+            'with_watch_providers': [],
+        })
+        self.assertEqual(params['watch_region'], 'FR')
+        self.assertNotIn('without_watch_providers', params)
 
     def test_default_sort_by_is_popularity_desc(self):
         params = self.disc._build_query_params({})
@@ -259,6 +277,29 @@ class TestFetchDiscoverPage(unittest.IsolatedAsyncioTestCase):
         self.assertIn('first_air_date.gte=2026-08-01', url)
         self.assertIn('first_air_date.lte=2030-12-12', url)
         self.assertNotIn('primary_release_date', url)
+
+    async def test_discover_requests_exclude_selected_streaming_providers(self):
+        """Use the saved exclusion list in both movie and TV requests."""
+        filters = {
+            'watch_region': 'FR',
+            'with_watch_providers': [
+                {'provider_id': 119, 'provider_name': 'Amazon Prime Video'},
+                {'provider_id': 8, 'provider_name': 'Netflix'},
+            ],
+        }
+
+        for media_type in ('movie', 'tv'):
+            with self.subTest(media_type=media_type):
+                session = _mock_session(_mock_response(200, {'results': [], 'total_pages': 1}))
+                with patch.object(self.disc, '_get_session', AsyncMock(return_value=session)):
+                    await self.disc._fetch_discover_page(media_type, filters, 1)
+
+                url = urlsplit(session.get.call_args.args[0])
+                self.assertTrue(url.path.endswith(f'/discover/{media_type}'))
+                params = parse_qs(url.query)
+                self.assertEqual(params['watch_region'], ['FR'])
+                self.assertEqual(params['without_watch_providers'], ['119|8'])
+                self.assertNotIn('with_watch_providers', params)
 
     async def test_returns_none_on_http_error(self):
         resp = _mock_response(401)

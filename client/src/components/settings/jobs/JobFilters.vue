@@ -209,11 +209,12 @@
       <p v-else class="m-0 rounded-ctl border border-edge bg-white/3 px-4 py-3 text-sm text-ink-4">
         Select a region above to choose which streaming services to exclude
       </p>
-      <small class="mt-2 text-sm text-ink-4">Content already available on these services will be skipped</small>
+      <small v-if="jobType === 'discover'" class="mt-2 text-sm text-ink-4">Content available on these services in any form (subscription, rent or buy) will be skipped</small>
+      <small v-else class="mt-2 text-sm text-ink-4">Content already available on these services will be skipped</small>
     </div>
 
-    <!-- Include TVOD Toggle -->
-    <div class="flex flex-col [&>label]:mb-2 [&>label]:text-sm [&>label]:font-medium [&>label]:text-ink-2">
+    <!-- Include TVOD Toggle: Discover lets TMDb exclude providers, which always covers rent/buy -->
+    <div v-if="jobType !== 'discover'" class="flex flex-col [&>label]:mb-2 [&>label]:text-sm [&>label]:font-medium [&>label]:text-ink-2">
       <div class="flex items-center gap-3 py-2">
         <BaseCheckbox v-model="localFilters.include_tvod">
           <span class="font-medium text-ink">Include rent/buy (TVOD) availability</span>
