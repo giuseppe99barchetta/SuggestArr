@@ -54,7 +54,8 @@ async def run_job(db, favorite_map, env=None, **kwargs):
     seer.close = AsyncMock()
     with patch.object(ca, "DatabaseManager", return_value=db), \
          patch.object(ca.ConfigService, "get_runtime_config", return_value=env or ENV), \
-         patch.object(ca, "get_request_backend", return_value="seer"), \
+         patch.object(ca, "delivers_via_seer", return_value=True), \
+         patch.object(ca, "delivers_via_watchlist", return_value=False), \
          patch.object(ca, "_build_favorite_map", AsyncMock(return_value=favorite_map)), \
          patch.object(ca, "SeerClient", return_value=seer):
         result = await ca.execute_cleanup_job(force_run=True, **kwargs)
@@ -157,7 +158,7 @@ async def run_arr_job(db, favorite_map, owned_by_type, **kwargs):
         client.owned = owned_by_type
         return client
 
-    with patch.object(ca, "DatabaseManager", return_value=db),          patch.object(ca.ConfigService, "get_runtime_config", return_value=env),          patch.object(ca, "get_request_backend", return_value="arr"),          patch.object(ca, "ARR_INSTANCES", instances),          patch.object(ca, "_build_favorite_map", AsyncMock(return_value=favorite_map)),          patch.object(ca, "ArrClient", side_effect=make):
+    with patch.object(ca, "DatabaseManager", return_value=db),          patch.object(ca.ConfigService, "get_runtime_config", return_value=env),          patch.object(ca, "delivers_via_seer", return_value=False),          patch.object(ca, "delivers_via_watchlist", return_value=False),          patch.object(ca, "ARR_INSTANCES", instances),          patch.object(ca, "_build_favorite_map", AsyncMock(return_value=favorite_map)),          patch.object(ca, "ArrClient", side_effect=make):
         return await ca.execute_cleanup_job(force_run=True, **kwargs)
 
 

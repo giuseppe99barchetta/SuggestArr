@@ -6,7 +6,7 @@
     <div class="mb-5 flex flex-col gap-5">
       <section v-if="!wizardMode" class="flex flex-col gap-2">
         <h2 class="m-0 text-xs font-bold tracking-wider text-ink-4 uppercase">Where requests go</h2>
-        <RequestBackendChoice v-model="localConfig.REQUEST_BACKEND" :disabled="isLoading" />
+        <RequestBackendChoice v-model="localConfig.REQUEST_BACKEND" :selected-service="localConfig.SELECTED_SERVICE" :disabled="isLoading" />
       </section>
 
       <section :class="wizardMode ? '' : 'flex flex-col gap-2'">
@@ -42,6 +42,7 @@
 <script>
 import PageHeader from '@/components/ui/PageHeader.vue';
 import { confirmDialog } from '@/utils/confirmDialog';
+import { deliversViaArr, deliversViaSeer } from '@/utils/requestBackend.js';
 import unsavedChangesGuard from './mixins/unsavedChangesGuard';
 import MediaServerCard from './services/MediaServerCard.vue';
 import SeerCard from './services/SeerCard.vue';
@@ -109,14 +110,14 @@ export default {
     },
     /** Whether requests are delivered through Seer; otherwise its card is not required. */
     deliversToSeer() {
-      return ['seer', 'both'].includes(this.requestBackend);
+      return deliversViaSeer(this.requestBackend);
     },
     /**
      * Whether requests are delivered straight to Radarr/Sonarr. When they are not, those
      * instances are still useful as a library check, so their card moves to Optional extras.
      */
     deliversToArr() {
-      return ['arr', 'both'].includes(this.requestBackend);
+      return deliversViaArr(this.requestBackend);
     },
     hasChanges() {
       return JSON.stringify(this.localConfig) !== JSON.stringify(this.originalConfig);

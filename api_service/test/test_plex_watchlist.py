@@ -4,10 +4,18 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from flask import Flask
 
-from api_service.config.config import validate_request_backend
+from api_service.blueprints.ai_search.routes import ai_search_request
+from api_service.config.config import (delivers_via_arr, delivers_via_seer, delivers_via_watchlist,
+                                       validate_request_backend)
+from api_service.db.database_manager import DatabaseManager
 from api_service.exceptions.api_exceptions import BackendUnavailableError
+from api_service.jobs.availability_sync import sync_availability
+from api_service.jobs.job_manager import JobManager
 from api_service.jobs.queue_worker import _run_worker
+from api_service.jobs.request_expiry import execute_request_expiry
+from api_service.jobs.season_followup import execute_season_followup
 from api_service.services.plex.watchlist_client import DISCOVER_URL, PlexWatchlistClient
 from api_service.utils.clients import build_request_client
 
@@ -236,3 +244,163 @@ def test_a_watchlist_row_is_delivered_to_the_watchlist_and_never_to_seer():
     assert seer.submit_queued_request.await_count == 0
     # Nothing remote to track: the watchlist returns no request id.
     assert db.track_seer_request.call_count == 0
+
+
+# ---------------------------------------------------------------------------
+# Every other dispatch site, with Seer credentials still saved from an earlier
+# backend. A two-way "arr, or else Seer" branch anywhere here hands the title to
+# Seer, which requests it for real — the opposite of what this backend is for.
+# ---------------------------------------------------------------------------
+
+STALE = {**ENV, 'SEER_API_URL': 'http://seer:5055', 'SEER_TOKEN': 'k', 'SEER_USER_NAME': 'u',
+         'SEER_USER_PSW': 'p', 'SEER_SESSION_TOKEN': 's'}
+
+
+@pytest.mark.parametrize('backend,seer,arr,watchlist', [
+    ('seer', True, False, False),
+    ('arr', False, True, False),
+    ('both', True, True, False),
+    ('plex_watchlist', False, False, True),
+    (None, True, False, False),  # unset means Seer, as the setting's default does
+])
+def test_the_backend_predicates_keep_both_on_seer_and_put_the_watchlist_on_neither(backend, seer, arr, watchlist):
+    """Every dispatch site routes through these, so these answers are the whole contract.
+
+    'both' answering True to *both* predicates is why they are always tested Seer-first: that
+    is what keeps 'both' delivering through Seer, as it did before the predicates existed.
+    """
+    config = {'REQUEST_BACKEND': backend}
+    assert delivers_via_seer(config) is seer
+    assert delivers_via_arr(config) is arr
+    assert delivers_via_watchlist(config) is watchlist
+
+
+def test_the_season_followup_skips_the_watchlist_instead_of_requesting_the_next_season():
+    """The show is already on the watchlist, and this backend downloads nothing.
+
+    It returns before reading any play history: skipping per show would mark nothing as
+    requested, so every run would re-scan every account and re-query TMDb, forever.
+    """
+    env = {**STALE, 'SEASON_FOLLOWUP_ENABLED': True, 'SELECTED_SERVICE': 'plex',
+           'PLEX_API_URL': 'http://plex:32400', 'TMDB_API_KEY': 'k'}
+    # Deep enough that the job would run to a real delivery if it did not return early: a
+    # shallower set of mocks fails for its own reasons and proves nothing about Seer.
+    db = MagicMock()
+    db.get_scan_watermark.return_value = None
+    db.season_followup_candidates.return_value = [{'tmdb_id': 1100, 'season': 2, 'episode': 20}]
+    db.get_requested_media_keys.return_value = set()
+    plays = MagicMock()
+    plays.return_value.read = AsyncMock(return_value=([], False, None))
+    tmdb = MagicMock()
+    tmdb.get_tv_seasons = AsyncMock(return_value={'seasons': [], 'tvdb_id': 7})
+    tmdb.close = AsyncMock()
+
+    with patch('api_service.jobs.season_followup.ConfigService.get_runtime_config', return_value=env), \
+            patch('api_service.jobs.season_followup.DatabaseManager', return_value=db), \
+            patch('api_service.jobs.season_followup.SeasonPlays', plays), \
+            patch('api_service.jobs.season_followup._tmdb_client', return_value=tmdb), \
+            patch('api_service.jobs.season_followup.next_season', return_value=3), \
+            patch('api_service.jobs.season_followup.SeerClient') as seer, \
+            patch('api_service.jobs.season_followup.ArrClient') as arr:
+        # Awaitable, so a regression fails on the assertion below rather than on a mock.
+        for client in (seer, arr):
+            client.return_value.request_seasons = AsyncMock(return_value=True)
+            client.return_value.request_season = AsyncMock(return_value=True)
+            client.return_value.close = AsyncMock()
+        result = asyncio.run(execute_season_followup())
+
+    assert result['status'] == 'disabled_backend'
+    assert result['requested'] == 0
+    seer.assert_not_called()  # the request that would really download season 3
+    arr.assert_not_called()
+    plays.assert_not_called()  # and no play history re-read on every run
+    db.mark_season_requested.assert_not_called()
+
+
+def test_an_ai_search_request_is_watchlisted_and_never_sent_to_seer():
+    """AI Search delivers on its own, so it needs the backend too.
+
+    With Seer configured the title would be requested there; without it the user would be
+    told "Seer is not configured" for a backend that does not need Seer at all.
+    """
+    client = MagicMock()
+    client.submit_queued_request = AsyncMock(return_value=True)
+    holder = MagicMock()
+    holder.__aenter__ = AsyncMock(return_value=client)
+    holder.__aexit__ = AsyncMock(return_value=False)
+
+    with Flask(__name__).test_request_context(json={'tmdb_id': 951, 'media_type': 'movie'}), \
+            patch('api_service.blueprints.ai_search.routes.ConfigService.get_runtime_config', return_value=STALE), \
+            patch('api_service.blueprints.ai_search.routes.DatabaseManager'), \
+            patch('api_service.blueprints.ai_search.routes.PlexWatchlistClient', return_value=holder), \
+            patch('api_service.blueprints.ai_search.routes.ArrClient') as arr, \
+            patch('api_service.blueprints.ai_search.routes.aiohttp.ClientSession') as session:
+        response, status = asyncio.run(ai_search_request.__wrapped__())
+
+    assert status == 200
+    assert client.submit_queued_request.await_args.args[0] == {'mediaType': 'movie', 'mediaId': 951}
+    session.assert_not_called()  # no Seer HTTP at all, though its credentials are still saved
+    arr.assert_not_called()
+
+
+def test_an_ai_search_title_plex_does_not_know_is_reported_not_silently_recorded():
+    client = MagicMock()
+    client.submit_queued_request = AsyncMock(return_value=False)
+    holder = MagicMock()
+    holder.__aenter__ = AsyncMock(return_value=client)
+    holder.__aexit__ = AsyncMock(return_value=False)
+
+    with Flask(__name__).test_request_context(json={'tmdb_id': 404, 'media_type': 'movie'}), \
+            patch('api_service.blueprints.ai_search.routes.ConfigService.get_runtime_config', return_value=STALE), \
+            patch('api_service.blueprints.ai_search.routes.DatabaseManager') as database, \
+            patch('api_service.blueprints.ai_search.routes.PlexWatchlistClient', return_value=holder):
+        response, status = asyncio.run(ai_search_request.__wrapped__())
+
+    assert status == 400
+    assert 'watchlisted' in response.get_json()['message']
+    database.return_value.save_metadata.assert_not_called()
+
+
+def test_a_job_never_pauses_for_pending_requests_on_the_watchlist_backend():
+    """A watchlist has no queue and no approval step, so this rule could never fire.
+
+    Before, the "not arr" branch built a Seer client on whatever SEER_API_URL was left in
+    config. That key is always present (load_env_vars materialises every default), so it was
+    never a KeyError: the request simply failed, the failure was swallowed, and the job ran.
+    """
+    with patch('api_service.jobs.job_manager.ConfigService.get_runtime_config', return_value=STALE), \
+            patch('api_service.jobs.job_manager.SeerClient') as seer, \
+            patch('api_service.jobs.job_manager.ArrRequestClient') as arr:
+        paused = asyncio.run(JobManager._should_pause_for_pending_requests(
+            MagicMock(), {'pause_if_pending_requests': True}))
+
+    assert paused is False
+    seer.assert_not_called()
+    arr.assert_not_called()
+
+
+def test_the_seer_only_jobs_report_the_backend_instead_of_reading_stale_seer_state():
+    """Request expiry and availability sync follow a Seer request; there is none to follow."""
+    with patch('api_service.jobs.request_expiry.ConfigService.get_runtime_config', return_value=STALE), \
+            patch('api_service.jobs.request_expiry.SeerClient') as expiry_seer, \
+            patch('api_service.jobs.request_expiry.DatabaseManager') as expiry_db:
+        assert asyncio.run(execute_request_expiry())['status'] == 'disabled_backend'
+    expiry_seer.assert_not_called()
+    expiry_db.assert_not_called()
+
+    with patch('api_service.jobs.availability_sync.ConfigService.get_runtime_config', return_value=STALE), \
+            patch('api_service.jobs.availability_sync.SeerClient') as sync_seer, \
+            patch('api_service.jobs.availability_sync.DatabaseManager') as sync_db:
+        assert asyncio.run(sync_availability())['status'] == 'disabled_backend'
+    sync_seer.assert_not_called()
+    sync_db.assert_not_called()
+
+
+def test_a_watchlist_row_rejected_in_the_queue_still_opens_a_replacement():
+    """Only Seer rejections are observed remotely. Every other backend is rejected in
+    SuggestArr's own approval queue, so the replacement is opened here or never at all."""
+    cursor = MagicMock()
+    cursor.fetchall.return_value = [(7, 1, '{"_backend": "plex_watchlist"}')]
+    DatabaseManager._open_replacements_for_rejected(
+        MagicMock(db_type='sqlite'), cursor, '?', [7])
+    assert cursor.execute.call_count == 3  # the SELECT, then the insert and the reopen

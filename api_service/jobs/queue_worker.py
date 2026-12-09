@@ -63,12 +63,16 @@ def _next_attempt_at(retry_count: int) -> datetime:
 def _destination(backend: str, media_type: str) -> str:
     """Name the real instance a row is delivered to, so one down instance does not hold back the others.
 
-    :param backend: 'seer' or 'arr' (the backend recorded when the row was enqueued).
+    :param backend: 'seer', 'arr' or 'plex_watchlist' (recorded when the row was enqueued).
     :param media_type: 'movie' or 'tv'.
-    :return: 'seer', 'radarr' or 'sonarr'.
+    :return: 'seer', 'radarr', 'sonarr' or 'plex'.
     """
     if backend == 'arr':
         return 'radarr' if media_type == 'movie' else 'sonarr'
+    if backend == 'plex_watchlist':
+        # Its own destination: a Seer outage must not hold back watchlist rows, which never reach
+        # Seer, and Plex Discover being unreachable must not back off Seer's rows either.
+        return 'plex'
     return 'seer'
 
 

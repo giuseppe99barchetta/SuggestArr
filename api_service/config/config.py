@@ -335,6 +335,31 @@ def get_request_backend(config_data):
     return (config_data or {}).get('REQUEST_BACKEND') or 'seer'
 
 
+def delivers_via_seer(config_data):
+    """True when this backend hands requests to Seer.
+
+    ``both`` delivers through Seer and reads Radarr/Sonarr only for the library check, so
+    every job that follows a request's fate afterwards (expiry, replacement, availability,
+    cleanup, the pending-request pause) treats it as Seer. **Test this before**
+    :func:`delivers_via_arr`: a backend can answer True to both, and Seer wins.
+    """
+    return get_request_backend(config_data) in ('seer', 'both')
+
+
+def delivers_via_arr(config_data):
+    """True when this backend can add titles straight to Radarr/Sonarr."""
+    return get_request_backend(config_data) in ('arr', 'both')
+
+
+def delivers_via_watchlist(config_data):
+    """True when deliveries only land on the Plex watchlist, so nothing is ever downloaded.
+
+    Jobs that act on downloaded media have nothing to do for this backend, and must not fall
+    through to Seer: leftover Seer credentials would otherwise request the title for real.
+    """
+    return get_request_backend(config_data) == 'plex_watchlist'
+
+
 def arr_default_profile(config_data, media_type):
     """Return the default ``{profileId, rootFolder, ...}`` for a media type, or None when incomplete."""
     profiles = (config_data or {}).get('ARR_PROFILE_CONFIG')

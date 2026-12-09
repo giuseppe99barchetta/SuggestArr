@@ -6,16 +6,19 @@
       type="button"
       role="radio"
       :aria-checked="current === option.value"
-      :disabled="disabled"
-      class="relative flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-xl border-2 p-4 text-left transition duration-200"
-      :class="current === option.value ? 'border-brand bg-brand/6 shadow-[0_0_0_3px] shadow-brand/25' : 'border-edge bg-panel hover:border-brand-ink'"
-      @click="select(option.value)"
+      :disabled="disabled || !!option.unavailable"
+      :title="option.unavailable || null"
+      class="relative flex min-w-0 flex-col gap-1.5 rounded-xl border-2 p-4 text-left transition duration-200"
+      :class="[option.unavailable ? 'cursor-not-allowed border-edge bg-panel opacity-60' : 'cursor-pointer',
+               current === option.value ? 'border-brand bg-brand/6 shadow-[0_0_0_3px] shadow-brand/25'
+               : option.unavailable ? '' : 'border-edge bg-panel hover:border-brand-ink']"
+      @click="select(option)"
     >
       <span class="flex items-center gap-2 text-[0.95rem] font-semibold text-ink">
         <i aria-hidden="true" :class="option.icon"></i>{{ option.label }}
         <i v-if="current === option.value" aria-hidden="true" class="fas fa-check-circle ml-auto text-good"></i>
       </span>
-      <span class="text-[0.82rem] leading-normal text-ink-3">{{ option.description }}</span>
+      <span class="text-[0.82rem] leading-normal text-ink-3">{{ option.unavailable || option.description }}</span>
     </button>
   </div>
 </template>
@@ -45,14 +48,27 @@ export default {
     modelValue: { type: String, default: null },
     config: { type: Object, default: null },
     disabled: { type: Boolean, default: false },
+    /** The chosen media service, for backends that only work with one of them. */
+    selectedService: { type: String, default: '' },
   },
   emits: ['update:modelValue', 'update-config'],
-  data() {
-    return { options: REQUEST_BACKENDS };
-  },
   computed: {
     current() {
       return this.modelValue || this.config?.REQUEST_BACKEND || 'seer';
+    },
+    mediaService() {
+      return String(this.selectedService || this.config?.SELECTED_SERVICE || '').toLowerCase();
+    },
+    /**
+     * The watchlist belongs to a Plex account, so it needs Plex as the media service. Offering it
+     * with Jellyfin or Emby would only fail on save, where validate_request_backend asks for a
+     * Plex token. Before a service is chosen nothing is ruled out.
+     */
+    options() {
+      return REQUEST_BACKENDS.map(option => (
+        option.value === 'plex_watchlist' && this.mediaService && this.mediaService !== 'plex'
+          ? { ...option, unavailable: 'Needs Plex as the media service: the watchlist belongs to a Plex account.' }
+          : option));
     },
   },
   mounted() {
@@ -60,9 +76,10 @@ export default {
     if (this.config && !this.config.REQUEST_BACKEND) this.$emit('update-config', 'REQUEST_BACKEND', 'seer');
   },
   methods: {
-    select(value) {
-      this.$emit('update:modelValue', value);
-      this.$emit('update-config', 'REQUEST_BACKEND', value);
+    select(option) {
+      if (option.unavailable) return;
+      this.$emit('update:modelValue', option.value);
+      this.$emit('update-config', 'REQUEST_BACKEND', option.value);
     },
   },
 };

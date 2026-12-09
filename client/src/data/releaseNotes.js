@@ -17,18 +17,18 @@ export const RELEASES_URL = 'https://github.com/giuseppe99barchetta/SuggestArr/r
  *     non-admin users.
  */
 export const WHATS_NEW = {
-  id: 'job-taste-context',
-  title: 'Tell the AI what you like',
+  id: 'plex-watchlist',
+  title: 'Suggestions without the download',
   slides: [
     {
-      icon: 'fa-wand-magic-sparkles',
+      icon: 'fa-bookmark',
       tone: 'brand',
-      heading: 'Taste context for AI jobs',
-      text: 'Recommendation jobs that use AI now have a Taste context field: describe the filmmakers, tone and moods you want, and what to avoid, in your own words.',
+      heading: 'Deliver to your Plex watchlist',
+      text: 'A fourth request backend adds suggestions to your Plex account\'s watchlist instead of downloading them. They show up on every client and server signed into the account, and nothing reaches Radarr, Sonarr or Seer.',
       points: [
-        'The AI weighs it heavily alongside the watch history.',
-        'Up to 2,000 characters per job; only used in AI mode.',
-        'Your filters still decide what gets requested.',
+        'Choose it under Connections, Request backend. Needs only a Plex token.',
+        'Requests already waiting for approval keep the backend they were queued with.',
+        'Seer-only options, such as auto-decline of pending requests, are hidden.',
       ],
     },
   ],

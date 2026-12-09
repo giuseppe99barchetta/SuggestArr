@@ -196,7 +196,7 @@ def test_disabled_job_does_nothing_and_enabling_needs_no_restart(db):
     result, _, sender = run_job(db, ENV, [play('1', 1, 9, 1)], {1: {'tvdb_id': 11, 'seasons': {1: 10, 2: 10}}})
     assert result['requested'] == 1
     sender.assert_awaited_once()
-    assert sender.await_args.args[2:5] == (1, 11, 2)
+    assert sender.await_args.args[1:4] == (1, 11, 2)  # _deliver(env, tmdb_id, tvdb_id, season, clients)
 
 
 def test_request_is_marked_only_after_success_and_retried(db):
@@ -226,7 +226,7 @@ def test_window_and_only_suggestarr_filter(db):
     db.save_requests_batch([{'media': {'mediaType': 'tv', 'tmdbId': 1}}])  # imported from Seer
     result, _, sender = run_job(db, {**ENV, 'SEASON_FOLLOWUP_ONLY_SUGGESTARR': True},
                                 [play('1', 1, 10, 1), play('2', 1, 10, 1)], seasons)
-    assert [call.args[2] for call in sender.await_args_list] == [2]  # the Seer-imported show 1 is left out
+    assert [call.args[1] for call in sender.await_args_list] == [2]  # the Seer-imported show 1 is left out
 
 
 def test_watermark_window_outage_and_server_switch(db):
@@ -398,12 +398,13 @@ def test_sonarr_add_race_falls_through_to_monitoring():
 
 def test_deliver_uses_the_default_sonarr_profile_or_skips():
     env = {**ENV, 'REQUEST_BACKEND': 'arr', 'SONARR_API_URL': 'http://sonarr.local', 'SONARR_TOKEN': 'k'}
-    assert asyncio.run(sf._deliver(env, 'arr', 5, None, 2, {})) is False  # no default profile
+    # The backend comes from env, so a caller cannot pass one that disagrees with the config.
+    assert asyncio.run(sf._deliver(env, 5, None, 2, {})) is False  # no default profile
     profile = {'profileId': 1, 'rootFolder': '/tv'}
     with patch.object(ArrClient, 'request_season', AsyncMock(return_value=True)) as request_season:
         clients = {}
         assert asyncio.run(sf._deliver({**env, 'ARR_PROFILE_CONFIG': {'default_tv': profile}},
-                                       'arr', 5, None, 2, clients)) is True
+                                       5, None, 2, clients)) is True
     assert request_season.await_args.args == (5, 2, profile)
 
 
@@ -530,6 +531,6 @@ def test_seer_follow_up_honours_the_request_delay():
     clients['seer'].request_seasons = AsyncMock(return_value=True)
     with patch.object(sf.asyncio, 'sleep', fake_sleep), patch.object(queue_worker, '_last_seer_send', None):
         env = {**ENV, 'SEER_REQUEST_DELAY': 5}
-        asyncio.run(sf._deliver(env, 'seer', 1, None, 2, clients))
-        asyncio.run(sf._deliver(env, 'seer', 2, None, 2, clients))
+        asyncio.run(sf._deliver(env, 1, None, 2, clients))
+        asyncio.run(sf._deliver(env, 2, None, 2, clients))
     assert len(sleeps) == 1 and 4 < sleeps[0] <= 5

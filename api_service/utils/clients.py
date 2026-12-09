@@ -1,4 +1,4 @@
-from api_service.config.config import get_request_backend
+from api_service.config.config import delivers_via_arr, delivers_via_seer
 from api_service.services.arr.arr_request_client import ArrRequestClient
 from api_service.services.jellyfin.jellyfin_client import JellyfinClient
 from api_service.services.seer.seer_client import SeerClient
@@ -12,22 +12,23 @@ def build_request_client(env_vars, number_of_seasons, exclude_downloaded, exclud
     ``seer`` and ``both`` use Seer (Radarr/Sonarr then only feed the library check);
     ``arr`` delivers straight to Radarr/Sonarr; ``plex_watchlist`` downloads nothing and
     adds the title to the Plex account's watchlist instead.
+
+    Seer is tested first because ``both`` answers True to both predicates.
     """
-    backend = get_request_backend(env_vars)
-    if backend == 'arr':
+    if delivers_via_seer(env_vars):
+        anime_profile_config = env_vars.get('SEER_ANIME_PROFILE_CONFIG')
+        return SeerClient(
+            env_vars['SEER_API_URL'], env_vars['SEER_TOKEN'], env_vars['SEER_USER_NAME'],
+            env_vars['SEER_USER_PSW'], env_vars['SEER_SESSION_TOKEN'], number_of_seasons,
+            exclude_downloaded, exclude_requested,
+            anime_profile_config if isinstance(anime_profile_config, dict) else {},
+            request_first_season_only, queue_context=queue_context,
+        )
+    if delivers_via_arr(env_vars):
         return ArrRequestClient(env_vars, number_of_seasons, exclude_downloaded, exclude_requested,
                                 request_first_season_only, queue_context=queue_context)
-    if backend == 'plex_watchlist':
-        return PlexWatchlistClient(env_vars, number_of_seasons, exclude_downloaded, exclude_requested,
-                                   request_first_season_only, queue_context=queue_context)
-    anime_profile_config = env_vars.get('SEER_ANIME_PROFILE_CONFIG')
-    return SeerClient(
-        env_vars['SEER_API_URL'], env_vars['SEER_TOKEN'], env_vars['SEER_USER_NAME'],
-        env_vars['SEER_USER_PSW'], env_vars['SEER_SESSION_TOKEN'], number_of_seasons,
-        exclude_downloaded, exclude_requested,
-        anime_profile_config if isinstance(anime_profile_config, dict) else {},
-        request_first_season_only, queue_context=queue_context,
-    )
+    return PlexWatchlistClient(env_vars, number_of_seasons, exclude_downloaded, exclude_requested,
+                               request_first_season_only, queue_context=queue_context)
 
 
 def get_client(service_type, api_url, api_key, **kwargs):
