@@ -6,7 +6,7 @@ A title that becomes available fires the ``request.available`` webhook.
 import threading
 from urllib.parse import urlsplit
 
-from api_service.config.config import ARR_INSTANCES, get_request_backend
+from api_service.config.config import ARR_INSTANCES, delivers_via_seer, delivers_via_watchlist
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
 from api_service.services.arr.arr_client import ArrClient
@@ -123,17 +123,21 @@ async def _arr_media_statuses(instances):
 async def sync_availability():
     """
     Update the stored status of every requested title, from Seer or, with direct
-    delivery, from Radarr/Sonarr.
+    delivery, from Radarr/Sonarr. A backend that downloads nothing has no status to read.
 
     Returns:
-        Dict with 'status' ('ok', 'not_configured', 'unavailable' or 'already_running'),
-        'changed' and 'available' counts.
+        Dict with 'status' ('ok', 'not_configured', 'unavailable', 'disabled_backend' or
+        'already_running'), 'changed' and 'available' counts.
     """
     if not _run_lock.acquire(blocking=False):
         return {'status': 'already_running'}
     try:
         env = ConfigService.get_runtime_config()
-        if get_request_backend(env) == 'arr':
+        if delivers_via_watchlist(env):
+            # A watchlist entry has no request to follow: nothing here would ever become available,
+            # and leftover Seer credentials would otherwise be read as this backend's own state.
+            return {'status': 'disabled_backend', 'changed': 0, 'available': 0}
+        if not delivers_via_seer(env):
             instances = [(service, env[url_key], env[token_key], media_type)
                          for service, (url_key, token_key, media_type) in ARR_INSTANCES.items()
                          if env.get(url_key) and env.get(token_key)]
@@ -152,7 +156,7 @@ async def sync_availability():
         if not requested:
             return {'status': 'ok', 'changed': 0, 'available': 0}
         known = db.get_media_availability()
-        if get_request_backend(env) == 'arr':
+        if not delivers_via_seer(env):
             statuses = await _arr_media_statuses(instances)
             # A type without an instance is left alone: its stored states are neither reset nor removed.
             served = {media_type for *_, media_type in instances}

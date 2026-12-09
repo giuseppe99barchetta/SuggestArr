@@ -9,7 +9,8 @@ import hashlib
 import time
 from datetime import datetime, timedelta, timezone
 
-from api_service.config.config import ARR_INSTANCES, arr_default_profile, get_request_backend
+from api_service.config.config import (ARR_INSTANCES, arr_default_profile, delivers_via_arr,
+                                       delivers_via_seer, delivers_via_watchlist)
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
 # Shared with request expiry and replacements, so the automations never overlap.
@@ -112,9 +113,17 @@ def _tmdb_client(env):
     return TMDbClient(env.get('TMDB_API_KEY'), 10, 0, 0, True, 0, [], [], None, [])
 
 
-async def _deliver(env, backend, tmdb_id, tvdb_id, season, clients):
-    """Send one season to the configured backend; True only once it is accepted."""
-    if backend == 'arr':
+async def _deliver(env, tmdb_id, tvdb_id, season, clients):
+    """Send one season to the configured backend; True only once it is accepted.
+
+    Seer is tested first because ``both`` delivers through Seer. A backend that downloads
+    nothing never reaches here (``execute_season_followup`` returns early), so the final
+    branch is a guard, not a path.
+    """
+    if not delivers_via_seer(env):
+        if not delivers_via_arr(env):
+            logger.warning("Season follow-up: backend requests nothing; tmdb:%s skipped.", tmdb_id)
+            return False
         url_key, token_key, _ = ARR_INSTANCES['sonarr']
         url, token = env.get(url_key), env.get(token_key)
         profile = arr_default_profile(env, 'tv')
@@ -155,6 +164,11 @@ async def execute_season_followup(now=None):
         result = dict(status='ok', shows=0, requested=0, skipped=0, errors=0, truncated=False)
         if env.get('SEASON_FOLLOWUP_ENABLED') is not True:
             return {**result, 'status': 'disabled'}
+        if delivers_via_watchlist(env):
+            # The show is already on the watchlist and this backend downloads nothing, so there is
+            # no next season to follow up. Return before reading any play history: skipping per show
+            # instead would mark nothing, and so re-scan every account and re-query TMDb every run.
+            return {**result, 'status': 'disabled_backend'}
         provider = str(env.get('SELECTED_SERVICE') or '').lower()
         prefix = 'JELLYFIN' if provider == 'emby' else provider.upper()  # Emby uses the Jellyfin keys
         url, token = env.get(f'{prefix}_API_URL'), env.get(f'{prefix}_TOKEN')
@@ -176,7 +190,6 @@ async def execute_season_followup(now=None):
         db.record_season_progress(key, furthest_positions(entries))
         db.set_scan_watermark(key, cutoff or now)
 
-        backend = get_request_backend(env)
         only_suggestarr = env.get('SEASON_FOLLOWUP_ONLY_SUGGESTARR') is True
         episodes_before_end = env.get('SEASON_FOLLOWUP_EPISODES_BEFORE_END', 2)
         shows = db.season_followup_candidates(key, window_start)
@@ -193,7 +206,7 @@ async def execute_season_followup(now=None):
                     target = next_season(show, details['seasons'], episodes_before_end) if details else None
                     if target is None:
                         continue
-                    if await _deliver(env, backend, show['tmdb_id'], details['tvdb_id'], target, clients):
+                    if await _deliver(env, show['tmdb_id'], details['tvdb_id'], target, clients):
                         db.mark_season_requested(key, show['tmdb_id'], target)
                         result['requested'] += 1
                         logger.info("Season follow-up: requested season %s of tmdb:%s.", target, show['tmdb_id'])

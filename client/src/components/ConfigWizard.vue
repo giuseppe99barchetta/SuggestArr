@@ -238,6 +238,7 @@ import SchedulingStep from './configWizard/SchedulingStep.vue';
 import SettingsServices from './settings/SettingsServices.vue';
 import { WHATS_NEW } from '@/data/releaseNotes.js';
 import { markSeen } from '@/utils/whatsNew.js';
+import { deliversViaArr, deliversViaSeer } from '@/utils/requestBackend.js';
 import SettingsDatabase from './settings/SettingsDatabase.vue';
 import RequestBackendChoice from './settings/services/RequestBackendChoice.vue';
 
@@ -321,7 +322,9 @@ export default {
           component: RequestBackendChoice,
           optional: false,
         },
-        ...(requestBackend.value !== 'arr' ? [{
+        // Only a service the chosen backend delivers through is a required step. The Plex
+        // watchlist needs neither: its account token comes from the media service step.
+        ...(deliversViaSeer(requestBackend.value) ? [{
           id: 'seer',
           label: 'Seer',
           description: 'Connect your media request manager to submit suggestions.',
@@ -332,12 +335,13 @@ export default {
         ...(requestBackend.value !== 'seer' ? [{
           id: 'arr',
           label: 'Radarr & Sonarr',
-          description: requestBackend.value === 'arr'
+          description: deliversViaArr(requestBackend.value)
             ? 'Connect Radarr and/or Sonarr: SuggestArr adds the titles straight to them.'
             : 'Connect Radarr and/or Sonarr so SuggestArr knows what you already own.',
           component: SettingsServices,
           wizardSection: 'arr',
-          optional: false,
+          // A backend that delivers elsewhere only reads them as a library check, so it can be skipped.
+          optional: !deliversViaArr(requestBackend.value),
         }] : []),
         {
           id: 'trakt',
@@ -411,7 +415,7 @@ export default {
       if (step.id === 'tmdb') return 'Test your TMDB connection above to continue.';
       if (step.id === 'seer') return 'Test your Seer connection above to continue.';
       if (step.id === 'arr') {
-        return requestBackend.value === 'arr'
+        return deliversViaArr(requestBackend.value)
           ? 'Test each Radarr/Sonarr connection and choose its quality profile and root folder to continue.'
           : 'Test your Radarr/Sonarr connection above to continue.';
       }

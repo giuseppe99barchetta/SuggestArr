@@ -317,11 +317,14 @@ def validate_season_followup_settings(config_data):
     if type(days) is not int or not 1 <= days <= 3650:
         raise ValueError('SEASON_FOLLOWUP_WINDOW_DAYS must be an integer between 1 and 3650')
 
-REQUEST_BACKENDS = ('seer', 'arr', 'both')
+REQUEST_BACKENDS = ('seer', 'arr', 'both', 'plex_watchlist')
 # Keys whose change can invalidate the active request backend's prerequisites.
 _SEER_PREREQ_KEYS = ('SEER_API_URL', 'SEER_TOKEN')
 _ARR_PREREQ_KEYS = ('RADARR_API_URL', 'RADARR_TOKEN', 'SONARR_API_URL', 'SONARR_TOKEN', 'ARR_PROFILE_CONFIG')
-_BACKEND_PREREQ_KEYS = {'seer': _SEER_PREREQ_KEYS, 'arr': _ARR_PREREQ_KEYS, 'both': _SEER_PREREQ_KEYS + _ARR_PREREQ_KEYS}
+_PLEX_WATCHLIST_PREREQ_KEYS = ('PLEX_TOKEN',)
+_BACKEND_PREREQ_KEYS = {'seer': _SEER_PREREQ_KEYS, 'arr': _ARR_PREREQ_KEYS,
+                        'both': _SEER_PREREQ_KEYS + _ARR_PREREQ_KEYS,
+                        'plex_watchlist': _PLEX_WATCHLIST_PREREQ_KEYS}
 # service -> (URL key, token key, media type it serves)
 ARR_INSTANCES = {'radarr': ('RADARR_API_URL', 'RADARR_TOKEN', 'movie'),
                  'sonarr': ('SONARR_API_URL', 'SONARR_TOKEN', 'tv')}
@@ -330,6 +333,31 @@ ARR_INSTANCES = {'radarr': ('RADARR_API_URL', 'RADARR_TOKEN', 'movie'),
 def get_request_backend(config_data):
     """Return the configured request backend; a missing or empty value means 'seer'."""
     return (config_data or {}).get('REQUEST_BACKEND') or 'seer'
+
+
+def delivers_via_seer(config_data):
+    """True when this backend hands requests to Seer.
+
+    ``both`` delivers through Seer and reads Radarr/Sonarr only for the library check, so
+    every job that follows a request's fate afterwards (expiry, replacement, availability,
+    cleanup, the pending-request pause) treats it as Seer. **Test this before**
+    :func:`delivers_via_arr`: a backend can answer True to both, and Seer wins.
+    """
+    return get_request_backend(config_data) in ('seer', 'both')
+
+
+def delivers_via_arr(config_data):
+    """True when this backend can add titles straight to Radarr/Sonarr."""
+    return get_request_backend(config_data) in ('arr', 'both')
+
+
+def delivers_via_watchlist(config_data):
+    """True when deliveries only land on the Plex watchlist, so nothing is ever downloaded.
+
+    Jobs that act on downloaded media have nothing to do for this backend, and must not fall
+    through to Seer: leftover Seer credentials would otherwise request the title for real.
+    """
+    return get_request_backend(config_data) == 'plex_watchlist'
 
 
 def arr_default_profile(config_data, media_type):
@@ -368,6 +396,11 @@ def validate_request_backend(new_config, current_config=None):
     if not (explicit or prereq_changed):
         return
 
+    if backend == 'plex_watchlist':
+        # The watchlist belongs to the Plex account, so the account token is all it needs.
+        if not new_config.get('PLEX_TOKEN'):
+            raise ValueError('A Plex token is required to deliver to the Plex watchlist.')
+        return
     if backend in ('seer', 'both') and not (new_config.get('SEER_API_URL') and new_config.get('SEER_TOKEN')):
         raise ValueError('Seer URL and API key are required for this request backend.')
     if backend == 'seer':

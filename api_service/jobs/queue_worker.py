@@ -16,6 +16,7 @@ from api_service.exceptions.api_exceptions import is_transport_error
 from api_service.services.config_service import ConfigService
 from api_service.db.database_manager import DatabaseManager
 from api_service.services.arr.arr_request_client import ArrRequestClient
+from api_service.services.plex.watchlist_client import PlexWatchlistClient
 from api_service.services.seer.seer_client import SeerClient, normalize_seer_url, parse_seer_timestamp
 from api_service.utils.asyncio_loop import close_event_loop
 from api_service.observability.metrics import INTEGRATION_ERRORS, QUEUE_RETRIES
@@ -62,12 +63,16 @@ def _next_attempt_at(retry_count: int) -> datetime:
 def _destination(backend: str, media_type: str) -> str:
     """Name the real instance a row is delivered to, so one down instance does not hold back the others.
 
-    :param backend: 'seer' or 'arr' (the backend recorded when the row was enqueued).
+    :param backend: 'seer', 'arr' or 'plex_watchlist' (recorded when the row was enqueued).
     :param media_type: 'movie' or 'tv'.
-    :return: 'seer', 'radarr' or 'sonarr'.
+    :return: 'seer', 'radarr', 'sonarr' or 'plex'.
     """
     if backend == 'arr':
         return 'radarr' if media_type == 'movie' else 'sonarr'
+    if backend == 'plex_watchlist':
+        # Its own destination: a Seer outage must not hold back watchlist rows, which never reach
+        # Seer, and Plex Discover being unreachable must not back off Seer's rows either.
+        return 'plex'
     return 'seer'
 
 
@@ -175,6 +180,9 @@ async def _run_worker() -> int:
                 if backend == 'arr':
                     client = ArrRequestClient(env, env.get('FILTER_NUM_SEASONS') or 'all', False, False,
                                               env.get('REQUEST_FIRST_SEASON_ONLY', False))
+                elif backend == 'plex_watchlist':
+                    client = PlexWatchlistClient(env, env.get('FILTER_NUM_SEASONS') or 'all', False, False,
+                                                 env.get('REQUEST_FIRST_SEASON_ONLY', False))
                 else:
                     client = SeerClient(
                         env.get('SEER_API_URL', ''),

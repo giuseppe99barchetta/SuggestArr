@@ -1,9 +1,10 @@
 """Observe explicit Seerr rejections and generate at most one alternative each.
 
-With direct Radarr/Sonarr delivery the rejection happens in SuggestArr's approval queue,
-which opens the pending replacement itself (decide_suggestions); only generation runs here.
+With any backend that does not deliver through Seer, the rejection happens in SuggestArr's
+approval queue, which opens the pending replacement itself (decide_suggestions); only
+generation runs here.
 """
-from api_service.config.config import get_request_backend
+from api_service.config.config import delivers_via_seer
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
 from api_service.jobs.job_manager import JobManager
@@ -58,8 +59,8 @@ async def execute_request_replacements():
         if env.get('REPLACE_REJECTED_REQUESTS') is not True:
             return {**result, 'status': 'disabled'}
         db = DatabaseManager()
-        if get_request_backend(env) == 'arr':
-            instance = None  # direct deliveries: no Seer instance, nothing to observe remotely
+        if not delivers_via_seer(env):
+            instance = None  # direct delivery or watchlist: no Seer instance to observe remotely
         else:
             try:
                 instance = normalize_seer_url(env.get('SEER_API_URL', ''))

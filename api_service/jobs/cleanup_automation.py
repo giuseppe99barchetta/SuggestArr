@@ -10,7 +10,7 @@ import threading
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 
-from api_service.config.config import ARR_INSTANCES, get_request_backend
+from api_service.config.config import ARR_INSTANCES, delivers_via_seer, delivers_via_watchlist
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
 from api_service.services.arr.arr_client import ArrClient
@@ -254,9 +254,19 @@ async def execute_cleanup_job(force_run: bool = False, override_dry_run: Optiona
                                    last_run_status='not_configured', last_run_summary=msg)
         return {'status': 'not_configured', 'message': msg}
 
+    if delivers_via_watchlist(env_vars):
+        # Nothing was downloaded, so there are no files or requests to prune. Falling through
+        # would read leftover Seer credentials and delete real requests made by another backend.
+        msg = "Nothing to clean up: deliveries only go to the Plex watchlist."
+        logger.info(msg)
+        db.update_cleanup_settings(last_run_at=_utcnow_for_db(),
+                                   last_run_status='disabled_backend', last_run_summary=msg)
+        return {'status': 'disabled_backend', 'message': msg}
+
     # Direct delivery deletes in Radarr/Sonarr, and only titles tagged suggestarr (see ArrClient.delete).
+    # Seer is tested first because 'both' delivers through Seer and is cleaned up there.
     arr_clients = None
-    if get_request_backend(env_vars) == 'arr':
+    if not delivers_via_seer(env_vars):
         arr_clients = {media_type: (service, env_vars[url_key], env_vars[token_key])
                        for service, (url_key, token_key, media_type) in ARR_INSTANCES.items()
                        if env_vars.get(url_key) and env_vars.get(token_key)}

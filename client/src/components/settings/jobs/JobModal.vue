@@ -210,9 +210,11 @@
                   <InfoTip text="Pause rules only affect scheduled runs. “Run now” always works." />
                 </div>
                 <div class="flex flex-col divide-y divide-edge rounded-ctl border border-edge">
-                  <div class="flex items-center gap-1.5 px-4 py-3">
-                    <BaseCheckbox v-model="form.pause_if_pending_requests" :label="requestBackend === 'arr' ? 'Radarr/Sonarr still has downloads in the queue' : 'Seer still has requests waiting for approval'"
-                      :description="requestBackend === 'arr' ? 'Stalled or failed downloads count too, until you clear them in Radarr/Sonarr.' : ''" />
+                  <!-- The Plex watchlist has no queue or approval step of its own, so this rule
+                       could never fire and is hidden rather than shown as a dead option. -->
+                  <div v-if="!deliversToWatchlist" class="flex items-center gap-1.5 px-4 py-3">
+                    <BaseCheckbox v-model="form.pause_if_pending_requests" :label="deliversToSeer ? 'Seer still has requests waiting for approval' : 'Radarr/Sonarr still has downloads in the queue'"
+                      :description="deliversToSeer ? '' : 'Stalled or failed downloads count too, until you clear them in Radarr/Sonarr.'" />
                     <InfoTip text="Avoids piling up new requests while Seer admins haven't reviewed the previous ones." />
                   </div>
 
@@ -267,7 +269,8 @@
                 </div>
               </div>
 
-              <div v-if="requestBackend !== 'arr'" class="mb-6">
+              <!-- Only Seer credits a request to a user: the watchlist belongs to the Plex account. -->
+              <div v-if="deliversToSeer" class="mb-6">
                 <label class="ui-label">Request as
                   <select v-model="form.seer_identity_mode" class="ui-input">
                     <option v-for="option in seerIdentityOptions" :key="option.value" :value="option.value" :disabled="option.disabled">{{ option.label }}</option>
@@ -289,7 +292,7 @@
                   <div class="flex flex-col gap-1.5">
                     <div class="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-ink-2">
                       <label for="maxRequestsPerUser">Per user</label>
-                      <InfoTip :text="`Most automatic requests ${requestBackend === 'arr' ? 'made for one user' : 'credited to one Seer user'} within the window. 0 means no extra limit; the per-run limit still applies.`" />
+                      <InfoTip :text="`Most automatic requests ${deliversToSeer ? 'credited to one Seer user' : 'made for one user'} within the window. 0 means no extra limit; the per-run limit still applies.`" />
                     </div>
                     <input id="maxRequestsPerUser" v-model.number="form.max_requests_per_user" class="ui-input" type="number" min="0" max="1000" required />
                   </div>
@@ -303,14 +306,15 @@
                 </div>
               </div>
 
-              <button type="button" :class="disclosureClass" :aria-expanded="profilesOpen.toString()" aria-controls="job-request-profiles" @click="profilesOpen = !profilesOpen">
+              <!-- A watchlist entry has no quality profile or root folder, so there is nothing to override. -->
+              <button v-if="!deliversToWatchlist" type="button" :class="disclosureClass" :aria-expanded="profilesOpen.toString()" aria-controls="job-request-profiles" @click="profilesOpen = !profilesOpen">
                 <span class="flex min-w-0 flex-col items-start gap-0.5">
                   <span class="text-[0.8125rem] font-semibold text-ink">Radarr / Sonarr overrides</span>
                   <span class="text-xs font-normal text-ink-4">{{ profilesSummary }}</span>
                 </span>
                 <i aria-hidden="true" class="fas fa-chevron-down ml-auto text-xs text-ink-4 transition-transform" :class="{ 'rotate-180': profilesOpen }"></i>
               </button>
-              <div v-if="profilesOpen && requestBackend === 'arr'" id="job-request-profiles" class="mt-4 grid gap-3 md:grid-cols-[repeat(auto-fit,minmax(0,1fr))]" data-testid="job-arr-profiles">
+              <div v-if="profilesOpen && deliversToArrOnly" id="job-request-profiles" class="mt-4 grid gap-3 md:grid-cols-[repeat(auto-fit,minmax(0,1fr))]" data-testid="job-arr-profiles">
                 <div v-for="type in visibleProfileTypes" :key="type" class="grid gap-2 rounded-ctl border border-edge bg-panel-2 p-4">
                   <div class="flex items-center gap-2 text-[0.85rem] font-semibold text-ink"><i aria-hidden="true" :class="type === 'movie' ? 'fas fa-film' : 'fas fa-tv'" class="text-ink-4"></i><span>{{ type === 'movie' ? 'Radarr movie profile' : 'Sonarr TV profile' }}</span></div>
                   <template v-if="arrOptions[type]">
@@ -337,7 +341,7 @@
                   <p v-else class="m-0 text-xs text-ink-4">{{ type === 'movie' ? 'Radarr' : 'Sonarr' }} is not configured or not reachable: the default profile from Services is used.</p>
                 </div>
               </div>
-              <div v-if="profilesOpen && requestBackend !== 'arr'" id="job-request-profiles" class="mt-4 grid gap-3 md:grid-cols-[repeat(auto-fit,minmax(0,1fr))]">
+              <div v-if="profilesOpen && deliversToSeer" id="job-request-profiles" class="mt-4 grid gap-3 md:grid-cols-[repeat(auto-fit,minmax(0,1fr))]">
                 <div v-for="type in visibleProfileTypes" :key="type" class="grid gap-2 rounded-ctl border border-edge bg-panel-2 p-4">
                   <div class="flex items-center gap-2 text-[0.85rem] font-semibold text-ink"><i aria-hidden="true" :class="type === 'movie' ? 'fas fa-film' : 'fas fa-tv'" class="text-ink-4"></i><span>{{ type === 'movie' ? 'Radarr movie profile' : 'Sonarr TV profile' }}</span></div>
                   <label class="ui-label">Server
@@ -399,6 +403,7 @@ import DryRunResultModal from './DryRunResultModal.vue';
 import { jobsApi } from '@/api/jobsApi';
 import { getSavedArrOptionsApi, listTraktJobUsers } from '@/api/api';
 import { hasJobProfile, incompleteArrJobProfile, isChosen, jobProfilePayload } from '@/utils/requestProfiles.js';
+import { deliversViaArr, deliversViaSeer, deliversViaWatchlist } from '@/utils/requestBackend.js';
 import { waitForAuthReady, useAuth } from '@/composables/useAuth';
 import { getJobTypeIcon, formatJobSchedule } from '@/utils/jobTypeVisuals.js';
 import { jobRequiresApproval } from '@/utils/requestApproval.js';
@@ -496,6 +501,18 @@ export default {
     };
   },
   computed: {
+    /** Seer owns the request (so also for 'both'): its identity, profiles and pending-request rule apply. */
+    deliversToSeer() {
+      return deliversViaSeer(this.requestBackend);
+    },
+    /** Radarr/Sonarr are the delivery target and Seer is not, so the job's own *arr profiles apply. */
+    deliversToArrOnly() {
+      return deliversViaArr(this.requestBackend) && !this.deliversToSeer;
+    },
+    /** Nothing is downloaded: no profiles, no identity and no queue of its own. */
+    deliversToWatchlist() {
+      return deliversViaWatchlist(this.requestBackend);
+    },
     seerIdentityOptions() {
       const options = [
         { value: 'technical_user', label: 'Technical user' },
@@ -517,7 +534,7 @@ export default {
       const global = this.requestApprovalDefault === null ? null : jobRequiresApproval({ delivery_mode: 'inherit' }, this.requestApprovalDefault);
       return [
         { value: 'inherit', label: 'Use global setting', hint: global === null ? 'Follow Advanced settings' : global ? 'Currently: approval required' : 'Currently: sent automatically', icon: 'fas fa-sliders' },
-        { value: 'automatic', label: 'Send automatically', hint: this.requestBackend === 'arr' ? 'Add to Radarr/Sonarr right away' : 'Request in Seer right away', icon: 'fas fa-paper-plane' },
+        { value: 'automatic', label: 'Send automatically', hint: this.deliversToWatchlist ? 'Add to your Plex watchlist right away' : this.deliversToSeer ? 'Request in Seer right away' : 'Add to Radarr/Sonarr right away', icon: 'fas fa-paper-plane' },
         { value: 'manual', label: 'Approve first', hint: 'Review in Requests', icon: 'fas fa-user-check' },
       ];
     },
@@ -564,8 +581,8 @@ export default {
     profilesSummary() {
       const set = this.visibleProfileTypes.filter(type => hasJobProfile(this.form.request_profiles[type], this.requestBackend));
       if (!set.length) {
-        return this.requestBackend === 'arr' ? 'Using the default quality profile, root folder and tags from Services.'
-          : "Using Seer's default server, quality profile and root folder.";
+        return this.deliversToSeer ? "Using Seer's default server, quality profile and root folder."
+          : 'Using the default quality profile, root folder and tags from Services.';
       }
       return `Custom ${set.map(type => (type === 'movie' ? 'Radarr' : 'Sonarr')).join(' and ')} profile.`;
     },
@@ -629,7 +646,7 @@ export default {
       if (this.form.prevent_suggestions_if_unwatched && !(this.form.unwatched_suggestion_days >= 1)) return 'Days before pausing must be at least 1.';
       if (!(this.form.max_requests_per_user >= 0 && this.form.max_requests_per_user <= 1000)) return 'Per-user limit must be between 0 and 1000.';
       if (!(this.form.request_limit_window_hours >= 1 && this.form.request_limit_window_hours <= 8760)) return 'Limit window must be between 1 and 8760 hours.';
-      if (this.requestBackend === 'arr' && this.visibleProfileTypes.some(type => incompleteArrJobProfile(this.form.request_profiles[type]))) {
+      if (this.deliversToArrOnly && this.visibleProfileTypes.some(type => incompleteArrJobProfile(this.form.request_profiles[type]))) {
         return 'Choose a root folder for the Radarr/Sonarr profile, or set the quality profile back to the default.';
       }
       return '';
@@ -700,7 +717,8 @@ export default {
       this.llmConfigured = false;
     }
     await this.refreshTraktSetup();
-    if (this.requestBackend === 'arr') {
+    if (this.deliversToWatchlist) return;  // no servers or profiles to load, and nothing to ask Seer
+    if (this.deliversToArrOnly) {
       // Each instance on its own: one missing or unreachable must not hide the other.
       const [radarr, sonarr] = await Promise.allSettled([getSavedArrOptionsApi('radarr'), getSavedArrOptionsApi('sonarr')]);
       const options = (result) => {

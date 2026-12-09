@@ -7,7 +7,8 @@ from flask import Blueprint, jsonify, request, g
 
 from api_service.auth.limiter import limiter
 from api_service.auth.middleware import require_role, require_tab
-from api_service.config.config import get_request_backend, load_env_vars
+from api_service.config.config import (delivers_via_arr, delivers_via_seer, get_request_backend,
+                                       load_env_vars)
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.job_repository import JobRepository
 from api_service.utils import request_scope
@@ -214,13 +215,14 @@ def _validate_job_profiles(profiles):
 
     Seer-shape profiles (with serverId) are checked against Seer, Radarr/Sonarr-shape ones against
     Radarr/Sonarr with direct delivery. The other shape is ignored by the active backend, so it is
-    neither checked (that service may not be configured) nor altered.
+    neither checked (that service may not be configured) nor altered. A backend with no quality
+    profiles at all, such as the Plex watchlist, has nothing to validate.
     """
     env = ConfigService.get_runtime_config()
-    if get_request_backend(env) == 'arr':
-        validate_request_profiles_with_arr(profiles, env)
-    else:
+    if delivers_via_seer(env):  # 'both' delivers through Seer, so Seer owns its profiles
         validate_request_profiles_with_seer(profiles)
+    elif delivers_via_arr(env):
+        validate_request_profiles_with_arr(profiles, env)
 
 
 

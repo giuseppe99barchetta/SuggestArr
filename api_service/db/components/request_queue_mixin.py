@@ -501,7 +501,9 @@ class RequestQueueMixin:
                 backend = (json.loads(payload) if payload else {}).get('_backend') or 'seer'
             except (TypeError, ValueError):
                 continue
-            if backend == 'arr' and job_id is not None:
+            # Every backend but Seer is rejected here in SuggestArr's own queue, so the
+            # replacement has to be opened here: request_replacement only observes Seer.
+            if backend != 'seer' and job_id is not None:
                 cursor.execute(sql, (row_id,))
                 cursor.execute(reopen, (row_id,))
 

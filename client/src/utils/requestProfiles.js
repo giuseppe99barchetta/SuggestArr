@@ -3,6 +3,7 @@
 // Requests page and the dashboard — so the rules live once.
 
 import { deliveryCounts } from './deliveryTarget.js';
+import { deliversViaSeer, deliversViaWatchlist } from './requestBackend.js';
 
 const MEDIA_TYPES = ['movie', 'tv'];
 
@@ -109,8 +110,12 @@ export async function loadSeerServers(http) {
 export function jobProfilePayload(profile, backend) {
   const p = profile || {};
   const forSeer = isChosen(p.serverId);
-  if (forSeer !== (backend !== 'arr')) {
-    return forSeer || (isChosen(p.profileId) && p.rootFolder) ? { ...p } : {};
+  const storedAsIs = forSeer || (isChosen(p.profileId) && p.rootFolder) ? { ...p } : {};
+  // A backend with no quality profiles of its own (the Plex watchlist) applies neither shape,
+  // so both are kept exactly as stored and are found intact after switching back.
+  if (deliversViaWatchlist(backend)) return storedAsIs;
+  if (forSeer !== deliversViaSeer(backend)) {
+    return storedAsIs;
   }
   if (!isChosen(p.profileId) || !p.rootFolder) return {};
   if (!forSeer) {
@@ -132,5 +137,6 @@ export function incompleteArrJobProfile(profile) {
 // Whether a job profile is a custom choice for the active backend (drives the summary and the open state).
 export function hasJobProfile(profile, backend) {
   const p = profile || {};
-  return backend === 'arr' ? !isChosen(p.serverId) && isChosen(p.profileId) : isChosen(p.serverId);
+  if (deliversViaWatchlist(backend)) return false;  // the watchlist has no profile to choose
+  return deliversViaSeer(backend) ? isChosen(p.serverId) : !isChosen(p.serverId) && isChosen(p.profileId);
 }

@@ -6,23 +6,23 @@
     <div class="mb-5 flex flex-col gap-5">
       <section v-if="!wizardMode" class="flex flex-col gap-2">
         <h2 class="m-0 text-xs font-bold tracking-wider text-ink-4 uppercase">Where requests go</h2>
-        <RequestBackendChoice v-model="localConfig.REQUEST_BACKEND" :disabled="isLoading" />
+        <RequestBackendChoice v-model="localConfig.REQUEST_BACKEND" :selected-service="localConfig.SELECTED_SERVICE" :disabled="isLoading" />
       </section>
 
       <section :class="wizardMode ? '' : 'flex flex-col gap-2'">
         <h2 v-if="!wizardMode" class="m-0 text-xs font-bold tracking-wider text-ink-4 uppercase">Required</h2>
         <div :class="listClass">
           <MediaServerCard v-if="showSection('media-server')" />
-          <SeerCard v-if="showSection('seer') && (wizardMode || requestBackend !== 'arr')" />
-          <ArrCard v-if="showSection('arr') && (wizardMode || requestBackend !== 'seer')" />
+          <SeerCard v-if="showSection('seer') && (wizardMode || deliversToSeer)" />
+          <ArrCard v-if="showSection('arr') && (wizardMode || deliversToArr)" />
           <TmdbCard v-if="showSection('tmdb')" />
         </div>
       </section>
 
-      <section v-if="showSection('omdb') || showSection('trakt') || showSection('simkl') || (!wizardMode && showSection('mdblist')) || (!wizardMode && requestBackend === 'seer')" :class="wizardMode ? '' : 'flex flex-col gap-2'">
+      <section v-if="showSection('omdb') || showSection('trakt') || showSection('simkl') || (!wizardMode && showSection('mdblist')) || (!wizardMode && !deliversToArr)" :class="wizardMode ? '' : 'flex flex-col gap-2'">
         <h2 v-if="!wizardMode" class="m-0 text-xs font-bold tracking-wider text-ink-4 uppercase">Optional extras</h2>
         <div :class="listClass">
-          <ArrCard v-if="!wizardMode && requestBackend === 'seer'" />
+          <ArrCard v-if="!wizardMode && !deliversToArr" />
           <MdblistCard v-if="!wizardMode && showSection('mdblist')" />
           <OmdbCard v-if="showSection('omdb')" />
           <TraktCard v-if="showSection('trakt')" />
@@ -42,6 +42,7 @@
 <script>
 import PageHeader from '@/components/ui/PageHeader.vue';
 import { confirmDialog } from '@/utils/confirmDialog';
+import { deliversViaArr, deliversViaSeer } from '@/utils/requestBackend.js';
 import unsavedChangesGuard from './mixins/unsavedChangesGuard';
 import MediaServerCard from './services/MediaServerCard.vue';
 import SeerCard from './services/SeerCard.vue';
@@ -106,6 +107,17 @@ export default {
     },
     requestBackend() {
       return this.localConfig.REQUEST_BACKEND || 'seer';
+    },
+    /** Whether requests are delivered through Seer; otherwise its card is not required. */
+    deliversToSeer() {
+      return deliversViaSeer(this.requestBackend);
+    },
+    /**
+     * Whether requests are delivered straight to Radarr/Sonarr. When they are not, those
+     * instances are still useful as a library check, so their card moves to Optional extras.
+     */
+    deliversToArr() {
+      return deliversViaArr(this.requestBackend);
     },
     hasChanges() {
       return JSON.stringify(this.localConfig) !== JSON.stringify(this.originalConfig);

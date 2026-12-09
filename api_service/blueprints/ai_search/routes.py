@@ -10,13 +10,16 @@ from flask import Blueprint, g, jsonify, request
 
 from api_service.auth.limiter import limiter
 from api_service.auth.middleware import require_tab
-from api_service.config.config import ARR_INSTANCES, arr_default_profile, get_request_backend
+from api_service.config.config import (ARR_INSTANCES, arr_default_profile, delivers_via_seer,
+                                       delivers_via_watchlist)
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.components.suggestion_feedback_mixin import FEEDBACK_REASONS, FEEDBACK_VALUES
 from api_service.db.database_manager import DatabaseManager
+from api_service.exceptions.api_exceptions import BackendUnavailableError
 from api_service.services.ai_search.ai_search_service import AiSearchService
 from api_service.services.arr.arr_client import ArrClient
 from api_service.services.config_service import ConfigService
+from api_service.services.plex.watchlist_client import PlexWatchlistClient
 from api_service.services.llm.llm_service import MAX_GROUP_PEOPLE, get_llm_client
 
 MAX_QUERY_CHARS = 500
@@ -380,9 +383,12 @@ async def ai_search_request():
         seer_url = (config.get("SEER_API_URL") or "").rstrip("/")
         seer_token = config.get("SEER_TOKEN", "")
         seer_session = config.get("SEER_SESSION_TOKEN", "")
-        direct_arr = get_request_backend(config) == "arr"  # decided by the setting, never by leftover Seer credentials
+        # Decided by the setting, never by leftover credentials for a backend no longer in use.
+        # Seer is tested first because 'both' delivers through Seer.
+        to_seer = delivers_via_seer(config)
+        to_watchlist = delivers_via_watchlist(config)
 
-        if not direct_arr and (not seer_url or not seer_token):
+        if to_seer and (not seer_url or not seer_token):
             return jsonify({
                 "status": "error",
                 "message": "Seer is not configured.",
@@ -404,7 +410,25 @@ async def ai_search_request():
             else:
                 req_payload["seasons"] = list(range(1, int(num_seasons) + 1))
 
-        if direct_arr:
+        if to_watchlist:
+            # Nothing is downloaded: the title goes on the Plex account's watchlist. The queued
+            # payload is already the shape submit_queued_request expects; 'seasons' is ignored,
+            # because a watchlist entry covers the whole show.
+            try:
+                async with PlexWatchlistClient(config) as watchlist:
+                    added = await watchlist.submit_queued_request(req_payload)
+            except BackendUnavailableError as exc:
+                logger.error("Plex watchlist request failed: %s", exc)
+                return jsonify({"status": "error", "message": "Plex is unavailable, so the title was not watchlisted."}), 503
+            if not added:
+                return jsonify({
+                    "status": "error",
+                    "message": "Plex does not know this title, so it cannot be watchlisted.",
+                }), 400
+            _record_local_request(media_type, tmdb_id, metadata, db_rationale)
+            return jsonify({"status": "success", "message": "Added to your Plex watchlist."}), 200
+
+        if not to_seer:
             # Parity with the Seer path: no anime classification here, default profiles only.
             service, url_key, token_key = next(
                 ((name, u, t) for name, (u, t, served) in ARR_INSTANCES.items() if served == media_type), (None, None, None))

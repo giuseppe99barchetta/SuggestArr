@@ -11,7 +11,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from api_service.utils.cron import cron_trigger
 
-from api_service.config.config import get_request_backend
+from api_service.config.config import delivers_via_arr, delivers_via_seer, delivers_via_watchlist
 from api_service.services.arr.arr_request_client import ArrRequestClient
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.job_repository import JobRepository
@@ -440,7 +440,11 @@ class JobManager:
             return False
 
         env_vars = ConfigService.get_runtime_config()
-        if get_request_backend(env_vars) == 'arr':
+        if delivers_via_watchlist(env_vars):
+            # Nothing is downloaded and nothing waits for approval, so this job never pauses.
+            # Without this, leftover Seer credentials build a Seer client on an empty base URL.
+            return False
+        if not delivers_via_seer(env_vars):
             async with ArrRequestClient(env_vars) as arr_client:
                 return await arr_client.has_pending_requests()
         seer_client = SeerClient(
@@ -457,9 +461,12 @@ class JobManager:
     @staticmethod
     def _pending_reason():
         """Why a job with pause_if_pending_requests was skipped, for the backend in use."""
-        if get_request_backend(ConfigService.get_runtime_config()) == 'arr':
+        env_vars = ConfigService.get_runtime_config()
+        if delivers_via_seer(env_vars):
+            return 'Seer has pending requests awaiting approval or denial'
+        if delivers_via_arr(env_vars):
             return 'Radarr/Sonarr still has downloads in the queue'
-        return 'Seer has pending requests awaiting approval or denial'
+        return 'Requests are still waiting for approval'
 
     def _should_pause_for_suggestarr_approvals(self, job_data: Dict[str, Any]) -> bool:
         mode = job_data.get('approval_pause_mode', 'inherit')
