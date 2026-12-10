@@ -83,20 +83,28 @@ class TraktClient(BaseHTTPClient):
             headers["Authorization"] = f"Bearer {self.access_token}"
         return headers
 
-    async def public_list_info(self, url):
-        from api_service.services.public_lists import PublicListError, parse_list_url, read_list_json
+    @staticmethod
+    def _public_list_path(url):
+        """API path of a public list or Smart List URL, plus its slug."""
+        from api_service.services.public_lists import parse_list_url
         user, slug = parse_list_url('trakt', url)
-        data, _ = await read_list_json(self, f'/users/{user}/lists/{slug}', headers=self._headers(False))
+        return (f'/smart-lists/{slug}' if user is None else f'/users/{user}/lists/{slug}'), slug
+
+    async def public_list_info(self, url):
+        from api_service.services.public_lists import PublicListError, read_list_json
+        path, slug = self._public_list_path(url)
+        data, _ = await read_list_json(self, path, headers=self._headers(False))
+        # An unknown smart list slug can answer 200 {}: no privacy means unavailable.
         if not isinstance(data, dict) or data.get('privacy') != 'public':
             raise PublicListError('Only public Trakt lists are supported.')
         return {'name': data.get('name') or slug, 'provider': 'trakt'}
 
     async def public_list_page(self, url, offset, limit=100):
-        from api_service.services.public_lists import PublicListError, parse_list_url, read_list_json
-        user, slug = parse_list_url('trakt', url)
+        from api_service.services.public_lists import PublicListError, read_list_json
+        path, _ = self._public_list_path(url)
         # Keep the provider page aligned while resuming partway through a page.
         page = offset // limit + 1
-        data, headers = await read_list_json(self, f'/users/{user}/lists/{slug}/items',
+        data, headers = await read_list_json(self, f'{path}/items',
             params={'page': page, 'limit': limit}, headers=self._headers(False))
         if not isinstance(data, list) or len(data) > limit:
             raise PublicListError('Trakt returned an invalid list page.')

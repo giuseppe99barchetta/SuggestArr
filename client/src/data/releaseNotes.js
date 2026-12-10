@@ -18,7 +18,7 @@ export const RELEASES_URL = 'https://github.com/giuseppe99barchetta/SuggestArr/r
  */
 export const WHATS_NEW = {
   id: 'followup-exclude-tag',
-  title: 'Keep shows out of the follow-up',
+  title: 'More control over what gets requested',
   slides: [
     {
       icon: 'fa-tag',
@@ -31,6 +31,17 @@ export const WHATS_NEW = {
         'Remove the tag and the show is followed again on the next run.',
       ],
       adminOnly: true,
+    },
+    {
+      icon: 'fa-list',
+      tone: 'brand',
+      heading: 'Trakt Smart Lists',
+      text: 'You can now import a public Trakt Smart List once or on a schedule, just like a regular list.',
+      points: [
+        'Paste an app.trakt.tv/lists/smart/view/ link and verify it.',
+        'A scheduled job checks the list again on every run.',
+        'Smart Lists must be public.',
+      ],
     },
   ],
 };

@@ -69,7 +69,9 @@ language (profile **Title language**, else `TMDB_LANGUAGE`); requests are still
 sent in the default language.
 
 Use `https://mdblist.com/lists/username/list-name` or
-`https://trakt.tv/users/username/lists/list-name`, then **Verify list**. Private
+`https://trakt.tv/users/username/lists/list-name`, or a public Trakt Smart List
+such as `https://app.trakt.tv/lists/smart/view/list-name-1a2b3c4d5e6f7a8b`, then
+**Verify list**. Private
 lists, watchlists, seasons, episodes, people and entries without a valid TMDb ID
 are not supported. Select movies, shows or both, quality filters, schedule,
 delivery mode and request profiles. **Mapped Seer user** credits the job owner,
@@ -82,7 +84,10 @@ job limits still apply. Lists are read in pages of 100, scanning at most 1,000
 entries per run. A persistent cursor resumes the next run and returns to the
 beginning at the end, so later cycles reconsider changed lists. Changing source,
 media type or filters restarts the scan. List order changes may defer an entry
-until the next cycle; queue duplicate guards prevent duplicate requests.
+until the next cycle; queue duplicate guards prevent duplicate requests. Smart
+Lists re-rank as Trakt updates them: an entry that moves behind the cursor during
+a scan is missed by a one-time import, and a scheduled job only reconsiders it if
+it is still on the list in a later cycle.
 
 Preview uses the current cursor without advancing it or creating requests.
 Provider failures preserve requests already queued; subsequent runs resume safely.
