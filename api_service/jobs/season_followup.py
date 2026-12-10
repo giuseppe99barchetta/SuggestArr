@@ -9,7 +9,8 @@ import hashlib
 import time
 from datetime import datetime, timedelta, timezone
 
-from api_service.config.config import ARR_INSTANCES, arr_default_profile, get_request_backend
+from api_service.config.config import (ARR_INSTANCES, arr_default_profile, get_request_backend,
+                                       season_followup_exclude_label)
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
 # Shared with request expiry and replacements, so the automations never overlap.
@@ -112,18 +113,27 @@ def _tmdb_client(env):
     return TMDbClient(env.get('TMDB_API_KEY'), 10, 0, 0, True, 0, [], [], None, [])
 
 
+def _sonarr_configured(env):
+    url_key, token_key, _ = ARR_INSTANCES['sonarr']
+    return bool(env.get(url_key) and env.get(token_key))
+
+
+def _sonarr(env, clients):
+    """The run's Sonarr client, shared by the exclude-tag check and delivery."""
+    if 'sonarr' not in clients:
+        url_key, token_key, _ = ARR_INSTANCES['sonarr']
+        clients['sonarr'] = ArrClient('sonarr', env.get(url_key), env.get(token_key))
+    return clients['sonarr']
+
+
 async def _deliver(env, backend, tmdb_id, tvdb_id, season, clients):
     """Send one season to the configured backend; True only once it is accepted."""
     if backend == 'arr':
-        url_key, token_key, _ = ARR_INSTANCES['sonarr']
-        url, token = env.get(url_key), env.get(token_key)
         profile = arr_default_profile(env, 'tv')
-        if not url or not token or profile is None:
+        if not _sonarr_configured(env) or profile is None:
             logger.warning("Season follow-up: no Sonarr instance or default TV profile; tmdb:%s skipped.", tmdb_id)
             return False
-        if 'sonarr' not in clients:
-            clients['sonarr'] = ArrClient('sonarr', url, token)
-        return await clients['sonarr'].request_season(tmdb_id, season, profile)
+        return await _sonarr(env, clients).request_season(tmdb_id, season, profile)
     if 'seer' not in clients:
         clients['seer'] = SeerClient(env.get('SEER_API_URL', ''), env.get('SEER_TOKEN', ''),
                                      seer_user_name=env.get('SEER_USER_NAME'),
@@ -146,15 +156,25 @@ async def execute_season_followup(now=None):
     """Run one follow-up pass; manual and scheduled runs share the lock and the enabled gate.
 
     :param now: Current aware UTC time (tests).
-    :return: Summary ``{status, shows, requested, skipped, errors, truncated}``.
+    :return: Summary ``{status, shows, requested, skipped, excluded, errors, truncated}``; a
+        ``not_configured`` status caused by the exclude tag also carries a ``reason``.
     """
     if not _run_lock.acquire(blocking=False):
         return {'status': 'already_running'}
     try:
         env = ConfigService.get_runtime_config()
-        result = dict(status='ok', shows=0, requested=0, skipped=0, errors=0, truncated=False)
+        result = dict(status='ok', shows=0, requested=0, skipped=0, excluded=0, errors=0, truncated=False)
         if env.get('SEASON_FOLLOWUP_ENABLED') is not True:
             return {**result, 'status': 'disabled'}
+        try:
+            exclude = season_followup_exclude_label(env.get('SEASON_FOLLOWUP_EXCLUDE_TAG'))
+        except ValueError as error:
+            logger.warning("Season follow-up not run: %s.", error)
+            return {**result, 'status': 'not_configured', 'reason': 'invalid_exclude_tag'}
+        if exclude and not _sonarr_configured(env):
+            # Fail closed: the exclusions cannot be checked, so nothing is requested.
+            logger.warning("Season follow-up not run: SEASON_FOLLOWUP_EXCLUDE_TAG needs Sonarr set up in Connections.")
+            return {**result, 'status': 'not_configured', 'reason': 'exclude_tag_needs_sonarr'}
         provider = str(env.get('SELECTED_SERVICE') or '').lower()
         prefix = 'JELLYFIN' if provider == 'emby' else provider.upper()  # Emby uses the Jellyfin keys
         url, token = env.get(f'{prefix}_API_URL'), env.get(f'{prefix}_TOKEN')
@@ -184,6 +204,7 @@ async def execute_season_followup(now=None):
         suggestarr_requests = db.get_requested_media_keys() if only_suggestarr else set()
         result['shows'] = len(shows)
         tmdb, clients = _tmdb_client(env), {}
+        sonarr_failed = False  # one failed exclude-tag read stops further Sonarr reads this run
         try:
             for show in shows:
                 try:
@@ -193,6 +214,22 @@ async def execute_season_followup(now=None):
                     target = next_season(show, details['seasons'], episodes_before_end) if details else None
                     if target is None:
                         continue
+                    if exclude:
+                        if sonarr_failed:
+                            result['errors'] += 1
+                            continue
+                        try:
+                            tagged = await _sonarr(env, clients).has_tag(show['tmdb_id'], details['tvdb_id'], exclude)
+                        except LookupError:
+                            raise
+                        except Exception:
+                            sonarr_failed = True
+                            raise
+                        if tagged:
+                            result['excluded'] += 1
+                            logger.info("Season follow-up: tmdb:%s carries the Sonarr tag %s; skipped.",
+                                        show['tmdb_id'], exclude)
+                            continue
                     if await _deliver(env, backend, show['tmdb_id'], details['tvdb_id'], target, clients):
                         db.mark_season_requested(key, show['tmdb_id'], target)
                         result['requested'] += 1

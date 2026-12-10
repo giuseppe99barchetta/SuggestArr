@@ -102,6 +102,7 @@ class TestConfig(unittest.TestCase):
         "SEASON_FOLLOWUP_EPISODES_BEFORE_END": 2,
         "SEASON_FOLLOWUP_WINDOW_DAYS": 180,
         "SEASON_FOLLOWUP_ONLY_SUGGESTARR": False,
+        "SEASON_FOLLOWUP_EXCLUDE_TAG": " No_Prefetch ",
         "FILTER_MIN_RUNTIME": 0,
         "ENABLE_VISUAL_EFFECTS": False,
         "ENABLE_STATIC_BACKGROUND": False,

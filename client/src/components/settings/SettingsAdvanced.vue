@@ -471,6 +471,13 @@ LLM_MODEL=gpt-4o-mini</code></pre>
           <div class="mt-2.5 flex min-h-20 items-center rounded-ctl border border-edge bg-panel-2 p-3.5" :class="{ 'opacity-50': !localConfig.SEASON_FOLLOWUP_ENABLED }">
             <BaseCheckbox v-model="localConfig.SEASON_FOLLOWUP_ONLY_SUGGESTARR" label="Only shows SuggestArr requested" description="Leave out shows that were added some other way." class="w-full" :disabled="isLoading || !localConfig.SEASON_FOLLOWUP_ENABLED" />
           </div>
+          <label class="mt-2.5 flex min-h-20 items-center gap-3 rounded-ctl border border-edge bg-panel-2 p-3.5" :class="{ 'opacity-50': !localConfig.SEASON_FOLLOWUP_ENABLED }">
+            <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span class="text-sm font-semibold text-ink">Skip series with this Sonarr tag</span>
+              <span class="text-xs leading-snug text-ink-4">Leave empty to follow every show. Needs Sonarr set up in Connections.</span>
+            </span>
+            <input v-model="localConfig.SEASON_FOLLOWUP_EXCLUDE_TAG" aria-label="Sonarr tag of series to skip" type="text" maxlength="64" placeholder="no-prefetch" class="ui-input h-9 w-40 shrink-0 px-2.5" :disabled="isLoading || !localConfig.SEASON_FOLLOWUP_ENABLED" />
+          </label>
           <SeasonFollowupControls :enabled="originalConfig.SEASON_FOLLOWUP_ENABLED" :disabled="isLoading || hasChanges" />
           <p class="m-0 mt-3 text-xs leading-relaxed text-ink-4">Runs every 6 hours and reads the watch history of all accounts on your media server. Requests go out as the configured Seer user, or straight to Sonarr.</p>
         </SectionCard>
@@ -673,6 +680,7 @@ export default {
           SEASON_FOLLOWUP_EPISODES_BEFORE_END: 2,
           SEASON_FOLLOWUP_WINDOW_DAYS: 180,
           SEASON_FOLLOWUP_ONLY_SUGGESTARR: false,
+          SEASON_FOLLOWUP_EXCLUDE_TAG: '',
           ENABLE_ADVANCED_ALGORITHM: false,
           OPENAI_API_KEY: '',
           OPENAI_BASE_URL: '',
@@ -844,6 +852,11 @@ export default {
         this.$toast.error('Season follow-up needs episodes before the end between 0 and 100 and a window between 1 and 3650 days.');
         return;
       }
+      const followupExcludeTag = this.localConfig.SEASON_FOLLOWUP_EXCLUDE_TAG ?? '';
+      if (followupExcludeTag !== '' && !/[a-z0-9]/i.test(followupExcludeTag)) {
+        this.$toast.error('The Sonarr tag to skip needs at least one letter or digit.');
+        return;
+      }
       const cidrText = String(this.localConfig.AUTH_TRUSTED_CIDRS || '').trim();
       const temperatureText = String(this.localConfig.LLM_TEMPERATURE ?? '').trim();
       const temperature = temperatureText.toLowerCase() === 'legacy' ? 'legacy' : temperatureText;
@@ -890,6 +903,7 @@ export default {
             SEASON_FOLLOWUP_EPISODES_BEFORE_END: followupEpisodes,
             SEASON_FOLLOWUP_WINDOW_DAYS: followupDays,
             SEASON_FOLLOWUP_ONLY_SUGGESTARR: this.localConfig.SEASON_FOLLOWUP_ONLY_SUGGESTARR === true,
+            SEASON_FOLLOWUP_EXCLUDE_TAG: followupExcludeTag,
             ENABLE_ADVANCED_ALGORITHM: this.localConfig.ENABLE_ADVANCED_ALGORITHM || false,
             OPENAI_API_KEY: this.localConfig.OPENAI_API_KEY || '',
             OPENAI_BASE_URL: this.localConfig.OPENAI_BASE_URL || '',

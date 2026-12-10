@@ -261,6 +261,7 @@ def get_default_values():
         'SEASON_FOLLOWUP_EPISODES_BEFORE_END': lambda: 2,
         'SEASON_FOLLOWUP_WINDOW_DAYS': lambda: 180,
         'SEASON_FOLLOWUP_ONLY_SUGGESTARR': lambda: False,
+        'SEASON_FOLLOWUP_EXCLUDE_TAG': lambda: '',
         # Database connection pool settings
         'DB_MIN_CONNECTIONS': lambda: '2',
         'DB_MAX_CONNECTIONS': lambda: '10',
@@ -316,6 +317,28 @@ def validate_season_followup_settings(config_data):
     days = config_data.get('SEASON_FOLLOWUP_WINDOW_DAYS', 180)
     if type(days) is not int or not 1 <= days <= 3650:
         raise ValueError('SEASON_FOLLOWUP_WINDOW_DAYS must be an integer between 1 and 3650')
+    season_followup_exclude_label(config_data.get('SEASON_FOLLOWUP_EXCLUDE_TAG', ''))
+
+
+def season_followup_exclude_label(value):
+    """Return the Sonarr tag label the season follow-up skips, or '' when the setting is off.
+
+    Shared by settings validation and the job, since config.yaml can also be edited by hand.
+
+    :param value: Raw ``SEASON_FOLLOWUP_EXCLUDE_TAG`` value; None or '' means off.
+    :return: The normalized tag label (``No_Prefetch`` -> ``no-prefetch``).
+    :raises ValueError: When the value is not a string, is too long, or has no letter or digit.
+    """
+    from api_service.services.arr.arr_client import arr_tag_label  # avoid an import cycle
+
+    if value is None or value == '':
+        return ''
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError('SEASON_FOLLOWUP_EXCLUDE_TAG must be text of at most 64 characters')
+    label = arr_tag_label(value)
+    if not label:
+        raise ValueError('SEASON_FOLLOWUP_EXCLUDE_TAG must contain a letter or a digit')
+    return label
 
 REQUEST_BACKENDS = ('seer', 'arr', 'both')
 # Keys whose change can invalidate the active request backend's prerequisites.
@@ -494,6 +517,7 @@ def get_config_sections():
                      'REPLACE_REJECTED_REQUESTS',
                      'SEASON_FOLLOWUP_ENABLED', 'SEASON_FOLLOWUP_EPISODES_BEFORE_END',
                      'SEASON_FOLLOWUP_WINDOW_DAYS', 'SEASON_FOLLOWUP_ONLY_SUGGESTARR',
+                     'SEASON_FOLLOWUP_EXCLUDE_TAG',
                      'OPENAI_API_KEY', 'OPENAI_BASE_URL',
                      'LLM_MODEL', 'LLM_TEMPERATURE', 'LLM_REASONING_EFFORT', 'SEARXNG_BASE_URL',
                      'SUBPATH', 'ALLOW_REGISTRATION', 'REGISTRATION_DEFAULT_TABS',

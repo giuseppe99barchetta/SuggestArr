@@ -49,6 +49,7 @@ class ArrClient(BaseHTTPClient):
         self.private_urls = self.allowed_urls = (self.api_url,)
         self._tag_ids = {}  # label -> id, cached for this client's lifetime
         self._library = None  # tmdb id -> title, read once per client by find_owned
+        self._all_series = None  # raw Sonarr series list, read once per client by has_tag
         self.last_add_existed = False  # whether the last add() found the title already there
         self._tags_loaded = False
         self._options = None  # (quality profile ids, root folder paths), read once per client by add
@@ -294,6 +295,32 @@ class ArrClient(BaseHTTPClient):
                 return True  # a fresh add searches what it monitors
         # Someone added the series meanwhile, or the add left the season out: monitor and search it.
         return await self._monitor_season(series, season)
+
+    async def has_tag(self, tmdb_id, tvdb_id, label):
+        """Tell whether the Sonarr series with this TMDb (or TVDb) id carries the tag ``label``.
+
+        The series list and the tags are read once per client; the tag is never created.
+
+        :param label: Normalized lowercase tag label.
+        :return: False when the series or the tag is not in Sonarr.
+        :raises LookupError: When no series matches but a series with the tag has no id comparable
+            to this show, so Sonarr cannot tell whether it is the same show.
+        """
+        if self._all_series is None:
+            self._all_series = [item for item in await self._get_list('series') if isinstance(item, dict)]
+        if not self._tags_loaded:
+            await self._load_tags()
+        tag_id = self._tag_ids.get(label)
+        if tag_id is None:
+            return False
+        matches = [item for item in self._all_series
+                   if str(item.get('tmdbId') or '') == str(tmdb_id) or (tvdb_id and item.get('tvdbId') == tvdb_id)]
+        if matches:
+            return any(tag_id in (item.get('tags') or []) for item in matches)
+        tagged = (item for item in self._all_series if tag_id in (item.get('tags') or []))
+        if any(not item.get('tmdbId') and not (tvdb_id and item.get('tvdbId')) for item in tagged):
+            raise LookupError(f'Sonarr has a series tagged {label} that cannot be matched to tmdb:{tmdb_id}')
+        return False
 
     async def find_owned(self, tmdb_id):
         """Find a title and tell whether SuggestArr added it (it carries the ``suggestarr`` tag).

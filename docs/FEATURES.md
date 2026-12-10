@@ -140,9 +140,11 @@ Only new requests delivered by SuggestArr after upgrading can be tracked, includ
 
 ### Next-season follow-up
 
-Under **Advanced -> Next-season follow-up**, turn on **Request the next season automatically** to request season N+1 of a show when people on your media server get close to the end of season N. Off by default.
+Under **Approvals -> Next-season follow-up**, turn on **Request the next season automatically** to request season N+1 of a show when people on your media server get close to the end of season N. Off by default.
 
 Every 6 hours the job reads the episode history of **all accounts** on the selected Plex, Jellyfin or Emby server and tracks, per show, the furthest episode watched. It requests the next season when that episode is within **Episodes before the end** of the finale (default 2; `0` waits for the finale) and the show was watched within **Ignore shows not watched for** days (default 180). If the next season is not announced yet, the show stays tracked and the season is requested on the first run after TMDb lists it. **Only shows SuggestArr requested** limits it to shows SuggestArr itself requested. **Run now** starts a run from the same page.
+
+To keep a show out, tag the series in Sonarr (for example `no-prefetch`) and enter that tag in **Skip series with this Sonarr tag**. Before requesting a season, the job checks the series in Sonarr and skips it while it carries the tag; remove the tag and the show is followed again on the next run. The tag is matched like Sonarr labels (`No_Prefetch` matches `no-prefetch`). It works with either request backend but needs Sonarr set up in **Connections**: if Sonarr is missing or the tag has no letter or digit, the run requests nothing and reports it. If Sonarr cannot be reached, nothing is requested in that run and it is retried on the next one. A series Sonarr does not have is followed as usual; if Sonarr has a tagged series that cannot be matched to the show by TMDb or TVDb id, the show is counted as an error and retried on the next run instead of being requested.
 
 Limits:
 

@@ -17,19 +17,20 @@ export const RELEASES_URL = 'https://github.com/giuseppe99barchetta/SuggestArr/r
  *     non-admin users.
  */
 export const WHATS_NEW = {
-  id: 'job-taste-context',
-  title: 'Tell the AI what you like',
+  id: 'followup-exclude-tag',
+  title: 'Keep shows out of the follow-up',
   slides: [
     {
-      icon: 'fa-wand-magic-sparkles',
+      icon: 'fa-tag',
       tone: 'brand',
-      heading: 'Taste context for AI jobs',
-      text: 'Recommendation jobs that use AI now have a Taste context field: describe the filmmakers, tone and moods you want, and what to avoid, in your own words.',
+      heading: 'Skip shows by Sonarr tag',
+      text: 'Next-season follow-up can now skip series that carry a Sonarr tag you choose, such as no-prefetch.',
       points: [
-        'The AI weighs it heavily alongside the watch history.',
-        'Up to 2,000 characters per job; only used in AI mode.',
-        'Your filters still decide what gets requested.',
+        'Set the tag under Approvals, Next-season follow-up.',
+        'Needs Sonarr set up in Connections, with either request backend.',
+        'Remove the tag and the show is followed again on the next run.',
       ],
+      adminOnly: true,
     },
   ],
 };
