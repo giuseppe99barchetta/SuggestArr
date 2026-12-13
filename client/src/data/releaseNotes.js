@@ -43,5 +43,16 @@ export const WHATS_NEW = {
         'Smart Lists must be public.',
       ],
     },
+    {
+      icon: 'fa-tv',
+      tone: 'brand',
+      heading: 'Streaming badges on request cards',
+      text: 'Request and approval cards now show flatrate streaming provider logos for your region.',
+      points: [
+        'Uses your configured watch region, or falls back to your display language.',
+        'Highlights providers matching your global excluded streaming services with "On yours".',
+        'Helps you spot titles you can already stream before approving.',
+      ],
+    },
   ],
 };
