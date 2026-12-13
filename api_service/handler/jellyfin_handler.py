@@ -236,7 +236,20 @@ class JellyfinHandler(BaseMediaHandler):
         await self.request_similar_media([media], item_type, 1, source_obj, user)
 
     async def request_similar_media(self, media_ids, media_type, max_items, source_tmdb_obj, user, is_anime=False):
-        """Request similar media (movie/TV show) via the Seer service."""
+        """
+        Request similar media (movie/TV show) via the Seer service.
+
+        Args:
+            media_ids: Candidate TMDb media dicts to evaluate and request.
+            media_type: Media type string ('movie' or 'tv').
+            max_items: Maximum number of similar items to request for this source.
+            source_tmdb_obj: TMDb dict for the watched seed item.
+            user: Jellyfin user dict associated with the seed.
+            is_anime: Whether the seed/candidates belong to an anime library.
+
+        Returns:
+            None.
+        """
         self.logger.debug(f"Requesting {max_items} similar media (anime={is_anime})")
         if not media_ids:
             self.logger.debug("No similar media found after filtering for source %s.", source_tmdb_obj.get('id') if isinstance(source_tmdb_obj, dict) else '?')
@@ -271,7 +284,7 @@ class JellyfinHandler(BaseMediaHandler):
                     self.honor_seer_discovery
                     and f"{media_type}:{media_id}" in self.seer_discovered_ids
                 )
-                in_excluded_streaming_service, provider = await self.tmdb_client.get_watch_providers(source_tmdb_obj['id'], media_type)
+                in_excluded_streaming_service, provider = await self.tmdb_client.get_watch_providers(media_id, media_type)
 
                 # Merge streaming result into the filter_results dict from TMDb
                 filter_results = media.get('filter_results', {'passed': True})
@@ -354,24 +367,18 @@ class JellyfinHandler(BaseMediaHandler):
         tmdb_ids_to_check = [str(m.get('id')) for m in media_to_process if m.get('id')]
         already_requested_set = await self.seer_client.check_requests_exist_batch(media_type, tmdb_ids_to_check)
 
-        # 2. Get watch providers once
-        in_excluded_streaming_service = False
-        provider = None
-        if source_tmdb_obj.get('id') != 0:
-            in_excluded_streaming_service, provider = await self.tmdb_client.get_watch_providers(source_tmdb_obj['id'], media_type)
-        
-        if in_excluded_streaming_service:
-            self.logger.info(f"Skipping all similar {media_type} for source {source_tmdb_obj.get('id')}: source is on excluded service {provider}")
-            return
-
         tasks = []
         local_content_set = self.existing_content_sets.get(media_type, set())
 
         for media in media_to_process:
             if not isinstance(media, dict):
                 continue
-            
-            media_id = str(media.get('id'))
+
+            raw_media_id = media.get('id')
+            if not raw_media_id:
+                continue
+
+            media_id = str(raw_media_id)
             media_title = media.get('title') or media.get('name') or 'Unknown'
 
             # Check batch results
@@ -389,6 +396,16 @@ class JellyfinHandler(BaseMediaHandler):
                     "Skipping [%s, %s]: already discovered/requested in Seer.",
                     media_type,
                     media_title,
+                )
+                continue
+
+            in_excluded_streaming_service, provider = await self.tmdb_client.get_watch_providers(raw_media_id, media_type)
+            if in_excluded_streaming_service:
+                self.logger.info(
+                    "Skipping [%s, %s]: available on excluded streaming service %s.",
+                    media_type,
+                    media_title,
+                    provider,
                 )
                 continue
 
