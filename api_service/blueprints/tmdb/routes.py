@@ -506,6 +506,71 @@ def get_trailer(media_type, tmdb_id):
         return jsonify({'message': 'Error fetching trailer', 'status': 'error'}), 500
 
 
+def _resolve_user_language_and_region(env: dict) -> tuple[str, str]:
+    """
+    Resolve the reader's TMDb display language and ISO 3166-1 watch region.
+
+    Args:
+        env: Loaded environment configuration dictionary.
+
+    Returns:
+        Tuple ``(language, region)`` where ``region`` is an uppercase
+        two-letter country code or an empty string if none is configured.
+    """
+    db = DatabaseManager()
+    try:
+        own = db.get_user_language(int(g.current_user['id']))
+    except Exception:
+        own = None
+    language = display_language(own, env)
+    region = (env.get('FILTER_REGION_PROVIDER') or (language.split('-')[1] if '-' in language else '')).upper()
+    return language, region
+
+
+def _configured_provider_ids(env: dict) -> list[int]:
+    """
+    Extract configured streaming provider IDs from ``FILTER_STREAMING_SERVICES``.
+
+    Args:
+        env: Loaded environment configuration dictionary.
+
+    Returns:
+        Deduplicated list of integer TMDb provider IDs.
+    """
+    raw = env.get('FILTER_STREAMING_SERVICES') or []
+    ids: list[int] = []
+    for entry in raw:
+        val = entry.get('provider_id') if isinstance(entry, dict) else entry
+        try:
+            pid = int(val)
+        except (TypeError, ValueError):
+            continue
+        if pid not in ids:
+            ids.append(pid)
+    return ids
+
+
+def _extract_flatrate_providers(regional_data: dict) -> list[dict]:
+    """
+    Extract flatrate (subscription) providers from a single regional TMDb block.
+
+    Args:
+        regional_data: Regional dict from TMDb ``watch/providers`` results.
+
+    Returns:
+        List of dicts containing ``id``, ``name``, and ``logo_path``.
+    """
+    return [
+        {
+            'id': provider.get('provider_id'),
+            'name': provider.get('provider_name'),
+            'logo_path': provider.get('logo_path'),
+        }
+        for provider in (regional_data or {}).get('flatrate') or []
+        if provider.get('provider_name')
+    ]
+
+
 def summarize_title_details(data, language, region):
     """
     Reduce a TMDb details response (with videos, credits and watch providers
@@ -529,9 +594,8 @@ def summarize_title_details(data, language, region):
     ]
     regional = ((data.get('watch/providers') or {}).get('results') or {}).get(region) or {}
     providers = [
-        {'name': provider.get('provider_name'), 'logo_path': provider.get('logo_path')}
-        for provider in regional.get('flatrate') or []
-        if provider.get('provider_name')
+        {'name': provider['name'], 'logo_path': provider['logo_path']}
+        for provider in _extract_flatrate_providers(regional)
     ]
     return {
         'trailer_url': youtube_trailer_url((data.get('videos') or {}).get('results'), language),
@@ -564,14 +628,8 @@ def get_title_details(media_type, tmdb_id):
     if media_type not in ('movie', 'tv'):
         return jsonify({'message': "media_type must be 'movie' or 'tv'", 'status': 'error'}), 400
 
-    db = DatabaseManager()
-    try:
-        own = db.get_user_language(int(g.current_user['id']))
-    except Exception:
-        own = None
     env = load_env_vars()
-    language = display_language(own, env)
-    region = (env.get('FILTER_REGION_PROVIDER') or (language.split('-')[1] if '-' in language else '')).upper()
+    language, region = _resolve_user_language_and_region(env)
 
     cache_key = f'details:{media_type}:{tmdb_id}:{language}:{region}'
     cached = _cache_get(cache_key)
@@ -599,3 +657,124 @@ def get_title_details(media_type, tmdb_id):
     except Exception as exc:
         logger.error("Error fetching title details: %s", exc, exc_info=True)
         return jsonify({'message': 'Error fetching title details', 'status': 'error'}), 500
+
+
+async def _fetch_flatrate_providers_for_item(
+    media_type: str,
+    tmdb_id: int,
+    api_key: str,
+    region: str,
+    semaphore: asyncio.Semaphore,
+) -> tuple[str, list[dict], bool]:
+    """
+    Fetch regional flatrate providers for a single title with bounded concurrency.
+
+    Args:
+        media_type: ``'movie'`` or ``'tv'``.
+        tmdb_id: TMDb numeric identifier.
+        api_key: TMDb API key.
+        region: Uppercase ISO 3166-1 country code.
+        semaphore: Concurrency limiter shared across the batch.
+
+    Returns:
+        Tuple ``(item_key, providers, should_cache)``.
+    """
+    key = f'{media_type}:{tmdb_id}'
+    async with semaphore:
+        try:
+            data, status = await _fetch_tmdb(f'/{media_type}/{tmdb_id}/watch/providers', api_key, {})
+        except Exception as exc:
+            logger.debug("Failed to fetch watch providers for %s: %s", key, exc)
+            return key, [], False
+
+    if status != 200 or not isinstance(data, dict):
+        return key, [], False
+
+    regional = ((data.get('results') or {}).get(region) or {})
+    return key, _extract_flatrate_providers(regional), True
+
+
+@tmdb_bp.route('/watch-providers/batch', methods=['POST'])
+def get_watch_providers_batch():
+    """
+    Fetch regional flatrate streaming providers for up to 50 titles in one call.
+
+    Request body:
+        ``{ "items": [ { "media_type": "movie" | "tv", "tmdb_id": int }, ... ] }``
+
+    Returns:
+        200 with ``{ status, region, configured_provider_ids, providers }`` where
+        ``providers`` maps ``"<media_type>:<tmdb_id>"`` to a list of
+        ``{ id, name, logo_path }`` and ``configured_provider_ids`` reflects the
+        global ``FILTER_STREAMING_SERVICES`` setting (not per-job overrides).
+        400 if ``items`` is not a list or exceeds 50 entries.
+    """
+    payload = request.get_json(silent=True) or {}
+    raw_items = payload.get('items')
+    if not isinstance(raw_items, list):
+        return jsonify({'message': 'items must be a list', 'status': 'error'}), 400
+    if len(raw_items) > 50:
+        return jsonify({'message': 'items cannot exceed 50 entries', 'status': 'error'}), 400
+
+    unique_items: list[tuple[str, int]] = []
+    seen_keys: set[str] = set()
+    for entry in raw_items:
+        if not isinstance(entry, dict):
+            continue
+        media_type = entry.get('media_type')
+        if media_type not in ('movie', 'tv'):
+            continue
+        try:
+            tmdb_id = int(entry.get('tmdb_id'))
+        except (TypeError, ValueError):
+            continue
+        if tmdb_id <= 0:
+            continue
+        key = f'{media_type}:{tmdb_id}'
+        if key not in seen_keys:
+            seen_keys.add(key)
+            unique_items.append((media_type, tmdb_id))
+
+    env = load_env_vars()
+    _, region = _resolve_user_language_and_region(env)
+    configured_ids = _configured_provider_ids(env)
+    api_key = _get_api_key()
+
+    if not region or not api_key or not unique_items:
+        return jsonify({
+            'status': 'success',
+            'region': region or None,
+            'configured_provider_ids': configured_ids,
+            'providers': {},
+        }), 200
+
+    results: dict[str, list[dict]] = {}
+    uncached: list[tuple[str, int]] = []
+    for media_type, tmdb_id in unique_items:
+        key = f'{media_type}:{tmdb_id}'
+        cached = _cache_get(f'providers:{key}:{region}')
+        if cached is not None:
+            results[key] = cached
+        else:
+            uncached.append((media_type, tmdb_id))
+
+    if uncached:
+        async def _fetch_all():
+            """Fetch uncached watch-provider entries concurrently."""
+            semaphore = asyncio.Semaphore(5)
+            return await asyncio.gather(*[
+                _fetch_flatrate_providers_for_item(media_type, tmdb_id, api_key, region, semaphore)
+                for media_type, tmdb_id in uncached
+            ])
+
+        for key, providers, should_cache in _run(_fetch_all()):
+            if should_cache:
+                results[key] = providers
+                _cache_set(f'providers:{key}:{region}', providers)
+
+    return jsonify({
+        'status': 'success',
+        'region': region,
+        'configured_provider_ids': configured_ids,
+        'providers': results,
+    }), 200
