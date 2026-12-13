@@ -56,12 +56,19 @@
               <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border-0 bg-transparent text-ink-4 hover:text-ink" aria-label="Cancel rejection" @click="confirmRejectId = null"><i aria-hidden="true" class="fas fa-undo"></i></button>
             </template>
             <template v-else-if="seenMenuId === request.id">
-              <button v-for="option in seenOptions" :key="option.value" type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoadingId === request.id" :aria-label="option.label" :title="option.label" @click="markSeen(request, option)"><i aria-hidden="true" :class="option.icon"></i></button>
-              <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border-0 bg-transparent text-ink-4 hover:text-ink" aria-label="Cancel" @click="seenMenuId = null"><i aria-hidden="true" class="fas fa-undo"></i></button>
+              <template v-if="seenRatingMode">
+                <button type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoadingId === request.id" aria-label="Seen it (rate on Trakt)" title="Seen it (rate on Trakt)" @click="openSeenRating(request)"><i aria-hidden="true" class="fas fa-star"></i></button>
+                <button type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoadingId === request.id" aria-label="Watching on another platform" title="Watching on another platform (don't download)" @click="markWatchingElsewhere(request)"><i aria-hidden="true" :class="watchingElsewhereOption.icon"></i></button>
+              </template>
+              <template v-else>
+                <button v-for="option in seenOptions" :key="option.value" type="button" class="h-9 min-w-0 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoadingId === request.id" :aria-label="option.label" :title="option.label" @click="markSeen(request, option)"><i aria-hidden="true" :class="option.icon"></i></button>
+                <button type="button" class="h-9 min-w-0 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoadingId === request.id" aria-label="Watching on another platform" title="Watching on another platform (don't download)" @click="markWatchingElsewhere(request)"><i aria-hidden="true" :class="watchingElsewhereOption.icon"></i></button>
+              </template>
+              <button type="button" class="h-9 w-8 shrink-0 cursor-pointer rounded-[8px] border-0 bg-transparent text-ink-4 hover:text-ink" aria-label="Cancel" title="Cancel" @click="seenMenuId = null"><i aria-hidden="true" class="fas fa-undo"></i></button>
             </template>
             <template v-else>
               <button type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border-0 bg-brand text-[0.8125rem] font-bold text-white disabled:opacity-50" :disabled="actionLoadingId === request.id" aria-label="Approve request" @click="requestApprove(request)">Approve</button>
-              <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoadingId === request.id" aria-label="Already seen it" title="Already seen it" @click="openSeen(request)"><i aria-hidden="true" class="fas fa-eye"></i></button>
+              <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoadingId === request.id" aria-label="Seen it or watching elsewhere" title="Seen it or watching elsewhere" @click="openSeen(request)"><i aria-hidden="true" class="fas fa-eye"></i></button>
               <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-bad disabled:opacity-50" :disabled="actionLoadingId === request.id" aria-label="Reject request" title="Reject" @click="confirmRejectId = request.id"><i aria-hidden="true" class="fas fa-times"></i></button>
             </template>
           </template>
@@ -181,7 +188,7 @@ import MediaGridSkeleton from '@/components/ui/MediaGridSkeleton.vue';
 import MediaDetailsModal from '@/components/MediaDetailsModal.vue';
 import ApprovalProfileChoice from '@/components/ApprovalProfileChoice.vue';
 import { approvalNeedsDialog, loadSeerServers, serversForItems } from '@/utils/requestProfiles.js';
-import { SEEN_OPTIONS, loadSeenRatingMode, ratedSeenOption, saveSeenFeedback } from '@/utils/suggestionFeedback.js';
+import { SEEN_OPTIONS, WATCHING_ELSEWHERE_OPTION, loadSeenRatingMode, ratedSeenOption, saveSeenFeedback, saveWatchingElsewhereFeedback } from '@/utils/suggestionFeedback.js';
 import SeenRatingDialog from '@/components/SeenRatingDialog.vue';
 import { approvalEnabled } from '@/utils/requestApproval.js';
 import JourneyPanel from '@/components/recap/JourneyPanel.vue';
@@ -215,6 +222,7 @@ export default {
       confirmRejectId: null,
       seenMenuId: null,
       seenOptions: SEEN_OPTIONS,
+      watchingElsewhereOption: WATCHING_ELSEWHERE_OPTION,
       // When "Seen it" is also written to Trakt, it asks for stars instead of the icons.
       seenRatingMode: false,
       seenRatingItem: null,
@@ -449,9 +457,30 @@ export default {
       return true;
     },
 
+    // Record that the user plans to watch this title on another platform, then clear it
+    // from the pending queue without sending it to Seer/Radarr/Sonarr.
+    async markWatchingElsewhere(request) {
+      this.actionLoadingId = request.id;
+      try {
+        await saveWatchingElsewhereFeedback(axios, request.id, request);
+      } catch (error) {
+        this.$toast.open({ message: error.response?.data?.message || 'Could not save feedback', type: 'error' });
+        this.actionLoadingId = null;
+        return false;
+      } finally {
+        this.seenMenuId = null;
+      }
+      await this.decidePending('reject', request.id);
+      return true;
+    },
+
     openSeen(request) {
-      if (this.seenRatingMode) this.seenRatingItem = request;
-      else this.seenMenuId = request.id;
+      this.seenMenuId = request.id;
+    },
+
+    openSeenRating(request) {
+      this.seenMenuId = null;
+      this.seenRatingItem = request;
     },
 
     // The star picker's answer: the exact rating goes to Trakt, SuggestArr keeps the

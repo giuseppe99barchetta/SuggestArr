@@ -53,12 +53,19 @@
         </template>
         <template v-if="!bulkMode && ['awaiting_approval', 'failed', 'rejected', 'blacklisted'].includes(item.status)" #actions>
           <template v-if="seenMenuId === item.id">
-            <button v-for="option in seenOptions" :key="option.value" type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" :aria-label="option.label" :title="option.label" @click.stop="markSeen(item, option)"><i aria-hidden="true" :class="option.icon"></i></button>
-            <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border-0 bg-transparent text-ink-4 hover:text-ink" aria-label="Cancel" title="Cancel" @click.stop="seenMenuId = null"><i aria-hidden="true" class="fas fa-undo"></i></button>
+            <template v-if="seenRatingMode">
+              <button type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" aria-label="Seen it (rate on Trakt)" title="Seen it (rate on Trakt)" @click.stop="openSeenRating(item)"><i aria-hidden="true" class="fas fa-star"></i></button>
+              <button type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" aria-label="Watching on another platform" title="Watching on another platform (don't download)" @click.stop="markWatchingElsewhere(item)"><i aria-hidden="true" :class="watchingElsewhereOption.icon"></i></button>
+            </template>
+            <template v-else>
+              <button v-for="option in seenOptions" :key="option.value" type="button" class="h-9 min-w-0 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" :aria-label="option.label" :title="option.label" @click.stop="markSeen(item, option)"><i aria-hidden="true" :class="option.icon"></i></button>
+              <button type="button" class="h-9 min-w-0 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" aria-label="Watching on another platform" title="Watching on another platform (don't download)" @click.stop="markWatchingElsewhere(item)"><i aria-hidden="true" :class="watchingElsewhereOption.icon"></i></button>
+            </template>
+            <button type="button" class="h-9 w-8 shrink-0 cursor-pointer rounded-[8px] border-0 bg-transparent text-ink-4 hover:text-ink" aria-label="Cancel" title="Cancel" @click.stop="seenMenuId = null"><i aria-hidden="true" class="fas fa-undo"></i></button>
           </template>
           <template v-else-if="item.status === 'awaiting_approval'">
             <button type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border-0 bg-brand text-[0.8125rem] font-bold text-white disabled:opacity-50" :disabled="actionLoading" aria-label="Approve request" @click.stop="decideOne('approve', item.id)">Approve</button>
-            <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" aria-label="Already seen it" title="Already seen it" @click.stop="openSeen(item)"><i aria-hidden="true" class="fas fa-eye"></i></button>
+            <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" aria-label="Seen it or watching elsewhere" title="Seen it or watching elsewhere" @click.stop="openSeen(item)"><i aria-hidden="true" class="fas fa-eye"></i></button>
             <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-bad disabled:opacity-50" :disabled="actionLoading" aria-label="Reject request" title="Reject" @click.stop="confirmSingle('reject', item.id)"><i aria-hidden="true" class="fas fa-times"></i></button>
           </template>
           <button v-else-if="item.status === 'failed'" type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border-0 bg-brand-soft text-[0.8125rem] font-bold text-brand-ink disabled:opacity-50" :disabled="actionLoading" @click.stop="decideOne('retry', item.id)"><i aria-hidden="true" class="fas fa-redo mr-1"></i>Retry</button>
@@ -114,7 +121,7 @@ import ApprovalProfileChoice from '@/components/ApprovalProfileChoice.vue';
 import { loadWatchProvidersBatch } from '@/api/tmdbApi.js';
 import { approvalNeedsDialog, loadSeerServers, mediaTypesOf, serversForItems } from '@/utils/requestProfiles.js';
 import { approvalNotice, deliveryLabel } from '@/utils/deliveryTarget.js';
-import { SEEN_OPTIONS, loadSeenRatingMode, ratedSeenOption, saveSeenFeedback } from '@/utils/suggestionFeedback.js';
+import { SEEN_OPTIONS, WATCHING_ELSEWHERE_OPTION, loadSeenRatingMode, ratedSeenOption, saveSeenFeedback, saveWatchingElsewhereFeedback } from '@/utils/suggestionFeedback.js';
 import SeenRatingDialog from '@/components/SeenRatingDialog.vue';
 import { notifyRequestsChanged } from '@/utils/requestEvents.js';
 import { chunkIds } from '@/utils/requestApproval.js';
@@ -123,7 +130,7 @@ export default {
   name: 'RequestWorkflowPanel', components: { AppDialog, MediaCard, MediaGridSkeleton, StreamingProviderBadges, ApprovalProfileChoice, SeenRatingDialog },
   emits: ['open', 'update:total'],
   props: { statusFilter: { type: String, default: 'all' }, searchQuery: { type: String, default: '' }, mediaType: { type: String, default: 'all' }, requestedFor: { type: String, default: 'all' }, sortBy: { type: String, default: 'date-desc' }, showHeader: { type: Boolean, default: true }, showEmpty: { type: Boolean, default: true }, bulkMode: { type: Boolean, default: false } },
-  data() { return { items: [], selected: [], actionLoading: false, loadingAll: false, loadSeq: 0, swipeStart: null, seenMenuId: null, seenOptions: SEEN_OPTIONS, seenRatingMode: false, seenRatingItem: null, jobs: [], jobId: null, loading: false, running: false, pausedMessage: '', pausedJobId: null, search: '', status: this.statusFilter, page: 1, pages: 1, total: 0, confirmation: null, searchTimer: null, observer: null, servers: null, watchProvidersByKey: {}, watchProviderRegion: '', configuredProviderIds: [],
+  data() { return { items: [], selected: [], actionLoading: false, loadingAll: false, loadSeq: 0, swipeStart: null, seenMenuId: null, seenOptions: SEEN_OPTIONS, watchingElsewhereOption: WATCHING_ELSEWHERE_OPTION, seenRatingMode: false, seenRatingItem: null, jobs: [], jobId: null, loading: false, running: false, pausedMessage: '', pausedJobId: null, search: '', status: this.statusFilter, page: 1, pages: 1, total: 0, confirmation: null, searchTimer: null, observer: null, servers: null, watchProvidersByKey: {}, watchProviderRegion: '', configuredProviderIds: [],
     statuses: [{ value: 'awaiting_approval', label: 'Awaiting approval' }, { value: 'queued', label: 'Queued' }, { value: 'submitted', label: 'Submitted' }, { value: 'rejected', label: 'Rejected' }, { value: 'failed', label: 'Failed' }, { value: 'blacklisted', label: 'Blacklisted' }] }; },
   computed: {
     selectedItems() { return this.items.filter(item => this.selected.includes(item.id)); },
@@ -230,9 +237,27 @@ export default {
       await this.decideOne('reject', item.id);
       return true;
     },
+    // Record that the user plans to watch this title on another platform, then clear it
+    // from the pending queue without sending it to Seer/Radarr/Sonarr.
+    async markWatchingElsewhere(item) {
+      this.actionLoading = true;
+      try {
+        await saveWatchingElsewhereFeedback(axios, item.id, item);
+      } catch (error) {
+        this.$toast.open({ message: error.response?.data?.message || 'Could not save feedback', type: 'error' });
+        this.actionLoading = false;
+        return false;
+      } finally { this.seenMenuId = null; }
+      this.actionLoading = false;
+      await this.decideOne('reject', item.id);
+      return true;
+    },
     openSeen(item) {
-      if (this.seenRatingMode) this.seenRatingItem = item;
-      else this.seenMenuId = item.id;
+      this.seenMenuId = item.id;
+    },
+    openSeenRating(item) {
+      this.seenMenuId = null;
+      this.seenRatingItem = item;
     },
     // The star picker's answer: the exact rating goes to Trakt, SuggestArr keeps the
     // matching liked / disliked / seen verdict.

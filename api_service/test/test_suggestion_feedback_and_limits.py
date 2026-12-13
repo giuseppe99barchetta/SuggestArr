@@ -513,3 +513,27 @@ def test_feedback_still_saves_when_no_metadata_exists():
     assert stored == ('not_interested', None)
     # It suppresses as always; it simply cannot steer without a name.
     assert queue.get_taste_profile(7, 'plex-a', 'movie') == queue._empty_taste_profile()
+
+
+def test_watching_elsewhere_suppresses_and_teaches_light_interest():
+    """Verify watching_elsewhere suppresses re-suggestions with light positive weight and taste signal."""
+    queue, connection = _queue()
+    connection.execute(
+        "INSERT INTO metadata(media_id,media_type,title,release_date) "
+        "VALUES ('77','movie','Spirited Away','2001-07-20')"
+    )
+    connection.commit()
+
+    saved = queue.set_media_feedback(
+        7, 'plex-a', '77', 'movie', 'watching_elsewhere',
+        reason_type='provider', reason_text='Watching on another platform',
+    )
+
+    assert saved['feedback'] == 'watching_elsewhere'
+    assert saved['reason_type'] == 'provider'
+    assert queue.POSITIVE_WEIGHTS['watching_elsewhere'] == 1
+    assert queue.should_skip_feedback(7, '77', 'movie', 'plex-a') is True
+    profile = queue.get_taste_profile(7, 'plex-a', 'movie')
+    assert [entry['title'] for entry in profile['saved']] == ['Spirited Away']
+    for bucket in ('loved', 'interested', 'disliked', 'uninterested'):
+        assert profile[bucket] == []

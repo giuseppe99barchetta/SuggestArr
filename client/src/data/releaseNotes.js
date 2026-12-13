@@ -54,5 +54,16 @@ export const WHATS_NEW = {
         'Helps you spot titles you can already stream before approving.',
       ],
     },
+    {
+      icon: 'fa-external-link-alt',
+      tone: 'good',
+      heading: 'Dismiss as watching elsewhere',
+      text: 'The eye menu on pending suggestion cards now lets you dismiss titles you plan to watch on another streaming service.',
+      points: [
+        'Clears the card without sending a download request to Seer, Radarr, or Sonarr.',
+        'Stops SuggestArr from re-suggesting it while keeping a light positive taste signal.',
+        'Never marks the title as watched or syncs plays to Trakt.',
+      ],
+    },
   ],
 };
