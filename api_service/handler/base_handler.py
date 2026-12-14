@@ -229,6 +229,8 @@ class BaseMediaHandler(ABC):
         timestamp). Seeds without ``date`` sort last.  Duplicate
         ``(media_type, tmdb_id)`` pairs keep the newest entry (first seen in
         descending sort). Titles any seed marks ``excluded`` are dropped entirely.
+        Seeds of a media type this job does not request (its ``max_similar_*`` is 0)
+        are dropped before the cap, so they cannot take the job's ``max_content`` slots.
 
         Returns the merged list truncated to ``self.max_content`` items.
         """
@@ -251,15 +253,26 @@ class BaseMediaHandler(ABC):
             # Explicit scores are stronger taste signals than an implicit recent watch.
             return (rating >= 0, rating, seed.get('date', 0) or 0)
 
+        type_limits = {'movie': self.max_similar_movie, 'tv': self.max_similar_tv}
+        other_type = 0
         for s in sorted(seeds, key=seed_sort_key, reverse=True):
             key = (s.get("media_type"), str(s.get("tmdb_id", "")))
             if key in seen or not s.get("tmdb_id"):
+                continue
+            if type_limits.get(s.get("media_type"), 1) <= 0:
+                seen.add(key)
+                other_type += 1
                 continue
             if key in own_rated and s.get("source_origin") not in _OWN_RATING_ORIGINS:
                 continue
             seen.add(key)
             deduped.append(s)
 
+        if not deduped and other_type:
+            self.logger.info(
+                "No seeds of this job's media type; %d seed(s) of other media types skipped",
+                other_type,
+            )
         if len(deduped) > self.max_content:
             self.logger.info(
                 "Merged seeds capped from %d to %d (max_content)",
