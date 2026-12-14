@@ -24,6 +24,12 @@ The global Request Workflow settings can also pause a job while its SuggestArr
 suggestions await review and automatically reject suggestions left pending for a
 configured number of days. The pause behavior can be overridden per job.
 
+Request and approval cards also display regional flatrate streaming provider logos
+from TMDb (using `FILTER_REGION_PROVIDER`, falling back to your display language's
+country code). Providers that match your global `FILTER_STREAMING_SERVICES` setting
+are highlighted with an **On yours** badge so you can spot titles you can already
+stream before approving.
+
 ## Using a Specific Seer User for Requests
 If you'd like to use a specific Seer user to make media requests, follow these steps:
 

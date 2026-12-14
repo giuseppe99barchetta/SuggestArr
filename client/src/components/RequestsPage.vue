@@ -145,6 +145,7 @@
           @open="openModal(item, true)"
         >
           <span v-if="item.rationale" class="line-clamp-2 text-xs italic leading-snug text-ink-3">“{{ item.rationale }}”</span>
+          <StreamingProviderBadges :providers="providersFor(item)" :configured-ids="configuredProviderIds" :region="watchProviderRegion" />
           <span class="text-xs text-ink-4">{{ formatDate(item.requested_at) }}</span>
         </MediaCard>
       </div>
@@ -186,6 +187,7 @@
           </template>
           <span class="text-xs font-semibold text-ink-2">{{ request.media_type === 'movie' ? 'Movie' : 'TV' }}<template v-if="request.rating"> · <i aria-hidden="true" class="fas fa-star text-caution"></i> {{ formatRating(request.rating) }}</template></span>
           <span class="line-clamp-2 text-xs leading-snug text-ink-3">From {{ request.source_title }}</span>
+          <StreamingProviderBadges :providers="providersFor(request)" :configured-ids="configuredProviderIds" :region="watchProviderRegion" />
           <span class="flex min-w-0 text-xs text-ink-4"><span v-if="request.user_name || request.user_id" class="truncate" :title="`For ${request.user_name || request.user_id}`">For {{ request.user_name || request.user_id }}</span><span class="shrink-0 whitespace-pre"><template v-if="request.user_name || request.user_id"> · </template>{{ formatDate(request.requested_at) }}</span></span>
         </MediaCard>
       </div>
@@ -302,7 +304,9 @@ import axios from "axios";
 import MediaCard from '@/components/ui/MediaCard.vue';
 import MediaStatusBadge from '@/components/ui/MediaStatusBadge.vue';
 import MediaGridSkeleton from '@/components/ui/MediaGridSkeleton.vue';
+import StreamingProviderBadges from '@/components/ui/StreamingProviderBadges.vue';
 import MediaDetailsModal from './MediaDetailsModal.vue';
+import { loadWatchProvidersBatch, watchProviderKey } from '@/api/tmdbApi.js';
 import { formatDate } from '@/utils/dateUtils.js';
 import { getRequestSourceVisual } from '@/utils/jobTypeVisuals.js';
 import { getAiSearchRequests } from '@/api/api.js';
@@ -319,6 +323,7 @@ export default {
     MediaCard,
     MediaStatusBadge,
     MediaGridSkeleton,
+    StreamingProviderBadges,
     MediaDetailsModal,
     RequestWorkflowPanel,
   },
@@ -343,6 +348,10 @@ export default {
       observer: null,
       retryTimeout: null,
       timers: [],
+      watchProvidersByKey: {},
+      watchProviderRegion: '',
+      configuredProviderIds: [],
+      providerSeqByBucket: { requests: 0, ai: 0 },
       isUnmounted: false,
       fetchToken: 0,
       totalSourcesCount: 0,
@@ -545,7 +554,11 @@ export default {
       this.$nextTick(() => this.initObserver());
     },
     viewMode(newMode) {
-      if (newMode === 'ai-requests') return;
+      if (newMode === 'ai-requests') {
+        this.refreshWatchProviders(this.aiRequests, 'ai');
+        return;
+      }
+      if (newMode === 'all-requests') this.refreshWatchProviders(this.filteredAndSortedRequests, 'requests');
       this.$nextTick(() => {
         this.later(() => this.initObserver(), 400);
       });
@@ -579,8 +592,33 @@ export default {
         this.initObserver();
       });
     },
+    filteredAndSortedRequests: {
+      handler(items) {
+        if (this.viewMode === 'all-requests') this.refreshWatchProviders(items, 'requests');
+      },
+      immediate: true,
+    },
+    aiRequests: {
+      handler(items) {
+        if (this.viewMode === 'ai-requests') this.refreshWatchProviders(items, 'ai');
+      },
+      immediate: true,
+    },
   },
   methods: {
+    providersFor(item) {
+      const key = watchProviderKey(item);
+      return key ? (this.watchProvidersByKey[key] || []) : [];
+    },
+    async refreshWatchProviders(items, bucket) {
+      if (!items?.length) return;
+      const seq = ++this.providerSeqByBucket[bucket];
+      const { region, configuredProviderIds, providersByKey } = await loadWatchProvidersBatch(items, axios);
+      if (seq !== this.providerSeqByBucket[bucket]) return;
+      this.watchProviderRegion = region || '';
+      this.configuredProviderIds = configuredProviderIds;
+      this.watchProvidersByKey = { ...this.watchProvidersByKey, ...providersByKey };
+    },
     async loadApprovalState() {
       try {
         const { data } = await axios.get('/api/jobs');

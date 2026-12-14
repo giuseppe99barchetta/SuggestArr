@@ -69,6 +69,7 @@
           <span v-if="item.rationale" class="line-clamp-2 italic leading-snug text-ink-3" :title="item.rationale">“{{ item.rationale }}”</span>
           <span v-if="item.name" class="line-clamp-2 leading-snug text-ink-3">From {{ item.name }}</span>
           <span v-if="item.user_name" class="truncate text-ink-4" :title="`For ${item.user_name}`">For {{ item.user_name }}</span>
+          <StreamingProviderBadges :providers="providersFor(item)" :configured-ids="configuredProviderIds" :region="watchProviderRegion" />
           <small v-if="item.status === 'failed'" class="text-bad">{{ item.last_error || `Failed after ${item.retry_count} attempts` }}</small>
         </div>
       </MediaCard>
@@ -108,7 +109,9 @@ import axios from 'axios';
 import AppDialog from '@/components/ui/AppDialog.vue';
 import MediaCard from '@/components/ui/MediaCard.vue';
 import MediaGridSkeleton from '@/components/ui/MediaGridSkeleton.vue';
+import StreamingProviderBadges from '@/components/ui/StreamingProviderBadges.vue';
 import ApprovalProfileChoice from '@/components/ApprovalProfileChoice.vue';
+import { loadWatchProvidersBatch } from '@/api/tmdbApi.js';
 import { approvalNeedsDialog, loadSeerServers, mediaTypesOf, serversForItems } from '@/utils/requestProfiles.js';
 import { approvalNotice, deliveryLabel } from '@/utils/deliveryTarget.js';
 import { SEEN_OPTIONS, loadSeenRatingMode, ratedSeenOption, saveSeenFeedback } from '@/utils/suggestionFeedback.js';
@@ -117,10 +120,10 @@ import { notifyRequestsChanged } from '@/utils/requestEvents.js';
 import { chunkIds } from '@/utils/requestApproval.js';
 import { keyDecision, swipeDecision, touchPoint } from '@/utils/quickDecision.js';
 export default {
-  name: 'RequestWorkflowPanel', components: { AppDialog, MediaCard, MediaGridSkeleton, ApprovalProfileChoice, SeenRatingDialog },
+  name: 'RequestWorkflowPanel', components: { AppDialog, MediaCard, MediaGridSkeleton, StreamingProviderBadges, ApprovalProfileChoice, SeenRatingDialog },
   emits: ['open', 'update:total'],
   props: { statusFilter: { type: String, default: 'all' }, searchQuery: { type: String, default: '' }, mediaType: { type: String, default: 'all' }, requestedFor: { type: String, default: 'all' }, sortBy: { type: String, default: 'date-desc' }, showHeader: { type: Boolean, default: true }, showEmpty: { type: Boolean, default: true }, bulkMode: { type: Boolean, default: false } },
-  data() { return { items: [], selected: [], actionLoading: false, loadingAll: false, loadSeq: 0, swipeStart: null, seenMenuId: null, seenOptions: SEEN_OPTIONS, seenRatingMode: false, seenRatingItem: null, jobs: [], jobId: null, loading: false, running: false, pausedMessage: '', pausedJobId: null, search: '', status: this.statusFilter, page: 1, pages: 1, total: 0, confirmation: null, searchTimer: null, observer: null, servers: null,
+  data() { return { items: [], selected: [], actionLoading: false, loadingAll: false, loadSeq: 0, swipeStart: null, seenMenuId: null, seenOptions: SEEN_OPTIONS, seenRatingMode: false, seenRatingItem: null, jobs: [], jobId: null, loading: false, running: false, pausedMessage: '', pausedJobId: null, search: '', status: this.statusFilter, page: 1, pages: 1, total: 0, confirmation: null, searchTimer: null, observer: null, servers: null, watchProvidersByKey: {}, watchProviderRegion: '', configuredProviderIds: [],
     statuses: [{ value: 'awaiting_approval', label: 'Awaiting approval' }, { value: 'queued', label: 'Queued' }, { value: 'submitted', label: 'Submitted' }, { value: 'rejected', label: 'Rejected' }, { value: 'failed', label: 'Failed' }, { value: 'blacklisted', label: 'Blacklisted' }] }; },
   computed: {
     selectedItems() { return this.items.filter(item => this.selected.includes(item.id)); },
@@ -153,8 +156,22 @@ export default {
         Object.assign(this, { total: data.total, page: data.page, pages: data.pages });
         this.$emit('update:total', data.total);
         if (page === 1) this.selected = [];
+        this.refreshWatchProviders(this.items, seq);
         this.$nextTick(this.observeLoadMore);
       } finally { if (seq === this.loadSeq) this.loading = false; }
+    },
+    providersFor(item) {
+      if (!item?.media_type || !item?.tmdb_id) return [];
+      return this.watchProvidersByKey[`${item.media_type}:${item.tmdb_id}`] || [];
+    },
+    async refreshWatchProviders(items, seq) {
+      const tmdbItems = (items || []).filter(item => item?.media_type && item?.tmdb_id);
+      if (!tmdbItems.length) return;
+      const { region, configuredProviderIds, providersByKey } = await loadWatchProvidersBatch(tmdbItems, axios);
+      if (seq !== this.loadSeq) return;
+      this.watchProviderRegion = region || '';
+      this.configuredProviderIds = configuredProviderIds;
+      this.watchProvidersByKey = { ...this.watchProvidersByKey, ...providersByKey };
     },
     filterParams() { return { search: this.search, media_type: this.mediaType, user_id: this.requestedFor === 'all' ? undefined : this.requestedFor, sort_by: this.sortBy }; },
     // "Approve all" / "Reject all" act on one server snapshot of every matching suggestion,
