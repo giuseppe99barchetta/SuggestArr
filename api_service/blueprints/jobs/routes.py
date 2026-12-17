@@ -15,6 +15,7 @@ from api_service.jobs.job_manager import JobManager
 from api_service.jobs.list_import_automation import ListImportAutomation, execute_list_import_job, validate_list_job
 from api_service.services.public_lists import PublicListError, build_list_client
 from api_service.services.config_service import ConfigService
+from api_service.services.filter_normalization import validate_country_codes
 from api_service.services.llm.llm_service import MAX_JOB_CONTEXT_CHARS
 from api_service.db.list_import_repository import ListImportRepository, public_import_state
 from api_service.db.recap_repository import watch_provider
@@ -244,6 +245,22 @@ def verify_public_list():
         return jsonify({'status': 'error', 'message': 'Could not verify the public list.'}), 502
 
 
+COUNTRY_FILTER_KEYS = ('with_origin_country', 'without_origin_country')
+
+
+def _validate_country_filters(filters):
+    """Check a job's filters object and normalise its country-of-origin lists in place.
+
+    :param filters: The ``filters`` value sent by the client.
+    :raises ValueError: When ``filters`` is not an object or a country list is malformed.
+    """
+    if not isinstance(filters, dict):
+        raise ValueError('filters must be an object')
+    for key in COUNTRY_FILTER_KEYS:
+        if key in filters:
+            filters[key] = validate_country_codes(filters[key], key)
+
+
 def _list_import_config(data):
     if not isinstance(data, dict):
         raise PublicListError('List settings must be an object.')
@@ -252,6 +269,10 @@ def _list_import_config(data):
     config.setdefault('delivery_mode', 'inherit')
     config.setdefault('seer_identity_mode', 'technical_user')
     validate_list_job(config)
+    try:
+        _validate_country_filters(config['filters'])
+    except ValueError as exc:
+        raise PublicListError(str(exc)) from None
     if config['media_type'] not in ('movie', 'tv', 'both'):
         raise PublicListError('Select movies, TV shows or both.')
     if config['delivery_mode'] not in ('inherit', 'automatic', 'manual'):
@@ -545,6 +566,10 @@ def create_job():
                 'status': 'error',
                 'message': f'Missing required fields: {", ".join(missing)}'
             }), 400
+        try:
+            _validate_country_filters(data['filters'])
+        except ValueError as exc:
+            return jsonify({'status': 'error', 'message': str(exc)}), 400
 
         # Set default job_type
         job_type = data.get('job_type', 'discover')
@@ -670,6 +695,12 @@ def update_job(job_id: int):
             user_id = int(current_user['id'])
             if existing.get('owner_id') != user_id:
                 return jsonify({'status': 'error', 'message': 'Insufficient permissions'}), 403
+
+        if 'filters' in data:
+            try:
+                _validate_country_filters(data['filters'])
+            except ValueError as exc:
+                return jsonify({'status': 'error', 'message': str(exc)}), 400
 
         # Validate job_type if provided
         job_type = data.get('job_type', existing.get('job_type', 'discover'))
@@ -1254,6 +1285,29 @@ def search_keywords():
         return jsonify({'status': 'success', 'keywords': run_async(fetch_keywords())}), 200
     except Exception as exc:
         logger.error("Error searching TMDb keywords: %s", exc, exc_info=True)
+        return jsonify({'status': 'error', 'message': 'An internal error occurred'}), 500
+
+
+@jobs_bp.route('/countries', methods=['GET'])
+def get_countries():
+    """
+    Get every country TMDb knows, for the country-of-origin job filters.
+
+    Returns:
+        JSON list of countries with iso_3166_1 and english_name, sorted by name.
+    """
+    try:
+        from api_service.services.tmdb.tmdb_discover import TMDbDiscover
+
+        api_key = load_env_vars().get('TMDB_API_KEY', '')
+
+        async def fetch_countries():
+            async with TMDbDiscover(api_key) as tmdb:
+                return await tmdb.get_countries()
+
+        return jsonify({'status': 'success', 'countries': run_async(fetch_countries())}), 200
+    except Exception as exc:
+        logger.error("Error retrieving countries: %s", type(exc).__name__)
         return jsonify({'status': 'error', 'message': 'An internal error occurred'}), 500
 
 

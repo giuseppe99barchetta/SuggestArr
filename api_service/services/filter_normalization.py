@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
 
 
@@ -191,3 +192,51 @@ def build_tmdb_params(filters: Dict[str, Any]) -> Dict[str, Any]:
         params["with_original_language"] = canonical["language"]
 
     return params
+
+
+_STRICT_COUNTRY = re.compile(r"[A-Za-z]{2}")
+
+
+def _country_code(entry: Any) -> Optional[str]:
+    """Return an upper-case ISO 3166-1 alpha-2 code from a string or ``{iso_3166_1}`` dict, else None."""
+    if isinstance(entry, dict):
+        entry = entry.get("iso_3166_1")
+    if not isinstance(entry, str):
+        return None
+    code = entry.strip()
+    if len(code) == 2 and code.isascii() and code.isalpha():
+        return code.upper()
+    return None
+
+
+def normalize_country_codes(value: Any) -> List[str]:
+    """Normalize a stored country filter into upper-case ISO 3166-1 alpha-2 codes.
+
+    Permissive, for filters read from storage: accepts a list of codes or ``{iso_3166_1}`` dicts, or a
+    comma-separated string, drops anything that is not a two-letter code and removes duplicates.
+
+    :param value: The stored ``with_origin_country`` / ``without_origin_country`` value.
+    :return: Codes in their original order, e.g. ``['GB', 'IE']``; ``[]`` when nothing is usable.
+    """
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, list):
+        return []
+    codes = (_country_code(entry) for entry in value)
+    return list(dict.fromkeys(code for code in codes if code))
+
+
+def validate_country_codes(value: Any, field: str) -> List[str]:
+    """Strictly validate a country filter sent by a client.
+
+    :param value: ``None`` (stored as ``[]``) or a list of two-letter ASCII country codes.
+    :param field: Field name used in the error message.
+    :return: Upper-case, de-duplicated codes.
+    :raises ValueError: When the value is not a list of two-letter codes.
+    """
+    if value is None:
+        return []
+    if not isinstance(value, list) or any(not isinstance(entry, str) or not _STRICT_COUNTRY.fullmatch(entry)
+                                          for entry in value):
+        raise ValueError(f"{field} must be a list of two-letter country codes")
+    return normalize_country_codes(value)

@@ -189,7 +189,7 @@
                 <button type="button" :class="disclosureClass" :aria-expanded="qualityOpen.toString()" aria-controls="job-quality-filters" @click="qualityOpen = !qualityOpen">
                   <span class="flex min-w-0 flex-col items-start gap-0.5">
                     <span class="text-[0.8125rem] font-semibold text-ink">Quality filters</span>
-                    <span class="text-xs font-normal text-ink-4">Rating, votes, runtime, release date, language, genres and streaming services.</span>
+                    <span class="text-xs font-normal text-ink-4">Rating, votes, runtime, release date, language, country, genres and streaming services.</span>
                   </span>
                   <i aria-hidden="true" class="fas fa-chevron-down ml-auto text-xs text-ink-4 transition-transform" :class="{ 'rotate-180': qualityOpen }"></i>
                 </button>
@@ -391,6 +391,7 @@
 
 <script>
 import JobFilters from './JobFilters.vue';
+import { normalizeCountryFilters } from '@/utils/countryFilters.js';
 import RecommendationFilters from './RecommendationFilters.vue';
 import RecommendationUsers from './RecommendationUsers.vue';
 import TraktRecommendationFilters from './TraktRecommendationFilters.vue';
@@ -645,7 +646,7 @@ export default {
         job_type: this.job.job_type || 'discover',
         media_type: this.job.media_type || 'movie',
         max_results: this.job.max_results || 20,
-        filters: this.job.filters ? JSON.parse(JSON.stringify(this.job.filters)) : {},
+        filters: this.job.filters ? normalizeCountryFilters(JSON.parse(JSON.stringify(this.job.filters))) : {},
         user_ids: this.job.user_ids ? [...this.job.user_ids] : [],
         enabled: this.job.enabled !== false,
         pause_if_pending_requests: this.job.pause_if_pending_requests === true,

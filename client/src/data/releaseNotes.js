@@ -35,12 +35,12 @@ export const WHATS_NEW = {
     {
       icon: 'fa-list',
       tone: 'brand',
-      heading: 'Trakt Smart Lists',
-      text: 'You can now import a public Trakt Smart List once or on a schedule, just like a regular list.',
+      heading: 'Smart Lists and country filters',
+      text: 'Jobs can now import a public Trakt Smart List, and keep or skip titles by their country of origin.',
       points: [
-        'Paste an app.trakt.tv/lists/smart/view/ link and verify it.',
-        'A scheduled job checks the list again on every run.',
-        'Smart Lists must be public.',
+        'Paste a public app.trakt.tv/lists/smart/view/ link and verify it, once or on a schedule.',
+        'Pick countries under Quality filters, e.g. UK and Irish titles only, or no US titles.',
+        'The country is the one TMDb lists as the title\'s origin.',
       ],
     },
     {

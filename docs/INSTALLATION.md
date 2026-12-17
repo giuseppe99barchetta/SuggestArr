@@ -225,7 +225,8 @@ For streaming availability filters:
 Best practice:
 
 - Create one focused movie job and one focused TV job instead of one broad job.
-- Use filters per job: genre, TMDb keyword, language, rating, runtime, provider exclusions. TMDb keywords apply to Discover and recommendation jobs, letting you exclude a theme such as `Bollywood` without excluding all content in its language.
+- Use filters per job: genre, TMDb keyword, language, country of origin, rating, runtime, provider exclusions. TMDb keywords apply to Discover and recommendation jobs, letting you exclude a theme such as `Bollywood` without excluding all content in its language.
+- **Countries of origin** keeps only titles from at least one chosen country, and **Exclude countries of origin** skips titles from any chosen country, for example UK and Irish titles only, or no US titles. The country is TMDb's origin country (its production countries only when the origin is empty), and a title with several origins matches on any of them. A title with no country fails an include list and passes an exclude list. Discover jobs ask TMDb for the included countries directly, so there a title with no origin country is not found through its production countries. Movie recommendations need one extra TMDb details call per candidate to read the country.
 - Run a dry run first.
 - Check results in Seer before enabling full automation.
 - Enable Pause while Seer requests are pending if Seer approvals are part of your flow.

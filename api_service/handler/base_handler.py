@@ -586,13 +586,26 @@ class BaseMediaHandler(ABC):
                 )
                 continue
 
-            if isinstance(getattr(self.tmdb_client, 'excluded_keyword_ids', None), set) and self.tmdb_client.excluded_keyword_ids:
+            check_keywords = (isinstance(getattr(self.tmdb_client, 'excluded_keyword_ids', None), set)
+                              and self.tmdb_client.excluded_keyword_ids)
+            # Search results carry no movie country, so the country check waits for the same details call.
+            check_country = (callable(getattr(self.tmdb_client, 'needs_country_details', None))
+                             and self.tmdb_client.needs_country_details(best_match) is True)
+            if check_keywords or check_country:
                 details = await self.tmdb_client._get_item_details(best_match['id'], item_type)
-                if details is None or self.tmdb_client._get_excluded_keywords(details):
+                reason = None
+                if details is None:
+                    reason = 'TMDb details unavailable'
+                elif check_keywords and self.tmdb_client._get_excluded_keywords(details):
+                    reason = 'excluded TMDb keyword'
+                elif check_country:
+                    country = self.tmdb_client._country_result(details.get('countries') or [])
+                    if not country['passed']:
+                        reason = f"country of origin: {country['reason']}"
+                if reason:
                     self.logger.info(
                         "Skipping LLM %s recommendation '%s': %s",
-                        item_type, best_match.get('title') or best_match.get('name') or 'Unknown',
-                        'TMDb details unavailable' if details is None else 'excluded TMDb keyword',
+                        item_type, best_match.get('title') or best_match.get('name') or 'Unknown', reason,
                     )
                     continue
 

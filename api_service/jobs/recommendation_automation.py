@@ -355,6 +355,8 @@ class RecommendationAutomation:
             filter_genres_include=normalized_filters.get('genres'),
             only_first_movie_in_collection=bool(job_filters.get('only_first_movie_in_collection', False)),
             filter_keywords_exclude=job_filters.get('without_keywords'),
+            filter_countries_include=job_filters.get('with_origin_country'),
+            filter_countries_exclude=job_filters.get('without_origin_country'),
         )
 
         # Determine which users to process
