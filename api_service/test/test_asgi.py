@@ -75,3 +75,53 @@ async def test_pipelined_requests_do_not_inherit_finished_executor(async_view, s
     finally:
         protocol.connection_lost(None)
         callback_context.reset(context_token)
+
+
+@pytest.mark.asyncio
+async def test_a_slow_request_does_not_hold_up_other_requests():
+    """A long request (Run now, dry run, AI Search) must not stall every other page."""
+    import threading
+
+    app = Flask(__name__)
+    release = threading.Event()
+    slow_started = threading.Event()
+
+    @app.route('/slow')
+    def slow():
+        slow_started.set()
+        release.wait(5)
+        return 'slow'
+
+    @app.route('/fast')
+    def fast():
+        return 'fast'
+
+    asgi = ContextSafeWsgiToAsgi(app)
+
+    async def call(path):
+        sent = []
+
+        async def receive():
+            return {'type': 'http.request', 'body': b'', 'more_body': False}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {'type': 'http', 'method': 'GET', 'path': path, 'raw_path': path.encode(), 'query_string': b'',
+                 'headers': [], 'server': ('127.0.0.1', 5000), 'client': ('127.0.0.1', 1), 'scheme': 'http',
+                 'http_version': '1.1', 'root_path': ''}
+        await asgi(scope, receive, send)
+        return b''.join(m.get('body', b'') for m in sent if m['type'] == 'http.response.body')
+
+    slow_task = asyncio.create_task(call('/slow'))
+    try:
+        async with asyncio.timeout(5):
+            while not slow_started.is_set():
+                await asyncio.sleep(0.01)
+        # With every request on one thread this waits for /slow and times out.
+        async with asyncio.timeout(2):
+            assert await call('/fast') == b'fast'
+        assert not slow_task.done()
+    finally:
+        release.set()
+        assert await slow_task == b'slow'
