@@ -9,15 +9,22 @@ const settings = readFileSync(
 // `confirmAction(` also appears in the template, so anchor on the script-block form.
 const markSeen = source.slice(source.indexOf('async markSeen('), source.indexOf('async decideOne('));
 
-test('pending cards here offer the same already-seen action as the other UI', () => {
-  assert.match(source, /aria-label="Already seen it"/);
+test('pending cards here offer the same seen/watching-elsewhere menu as the other UI', () => {
+  assert.match(source, /aria-label="Seen it or watching elsewhere"/);
   assert.match(source, /@click\.stop="openSeen\(item\)"/);
 });
 
-test('already-seen opens the star picker only when the rating reaches Trakt', () => {
-  const method = source.slice(source.indexOf('openSeen(item) {'), source.indexOf('async saveSeenRating('));
-  assert.match(method, /if \(this\.seenRatingMode\) this\.seenRatingItem = item;/);
-  assert.match(method, /else this\.seenMenuId = item\.id;/);
+test('the eye button opens the inline menu and routes to the star picker only when Trakt rating is on', () => {
+  const openMethod = source.slice(source.indexOf('openSeen(item) {'), source.indexOf('openSeenRating(item) {'));
+  assert.match(openMethod, /this\.seenMenuId = item\.id;/);
+  const ratingMethod = source.slice(source.indexOf('openSeenRating(item) {'), source.indexOf('async saveSeenRating('));
+  assert.match(ratingMethod, /this\.seenMenuId = null;\s*this\.seenRatingItem = item;/);
+  const menuBlock = source.slice(source.indexOf('seenMenuId === item.id'), source.indexOf("v-else-if=\"item.status === 'awaiting_approval'\""));
+  assert.match(menuBlock, /v-if="seenRatingMode"/);
+  assert.match(menuBlock, /aria-label="Seen it \(rate on Trakt\)"/);
+  assert.match(menuBlock, /@click\.stop="openSeenRating\(item\)"/);
+  assert.match(menuBlock, /aria-label="Watching on another platform"/);
+  assert.match(menuBlock, /@click\.stop="markWatchingElsewhere\(item\)"/);
   assert.match(source, /<SeenRatingDialog v-if="seenRatingItem"/);
 });
 
@@ -25,13 +32,14 @@ test('both pending UIs read their options from the shared module', () => {
   for (const file of [source, settings]) {
     assert.match(file, /from '@\/utils\/suggestionFeedback\.js'/);
     assert.match(file, /seenOptions: SEEN_OPTIONS/);
+    assert.match(file, /watchingElsewhereOption: WATCHING_ELSEWHERE_OPTION/);
   }
 });
 
 test('rating a card does not also open the detail view', () => {
   // The <article> carries @click="openItem(item)", so every action must stop propagation.
   const actions = source.slice(source.indexOf('seenMenuId === item.id'), source.indexOf('media-card-body'));
-  for (const handler of actions.match(/@click[.\w]*="(markSeen|seenMenuId)[^"]*"/g) || []) {
+  for (const handler of actions.match(/@click[.\w]*="(markSeen|openSeenRating|markWatchingElsewhere|seenMenuId)[^"]*"/g) || []) {
     assert.match(handler, /@click\.stop=/);
   }
 });
@@ -89,4 +97,18 @@ test('decisions go out in chunks and the dialog cannot be dismissed meanwhile', 
   const dialog = readFileSync(new URL('./ui/AppDialog.vue', import.meta.url), 'utf8');
   assert.match(dialog, /@cancel="busy && \$event\.preventDefault\(\)"/);
   assert.match(dialog, /if \(!this\.busy\) this\.\$refs\.dialog\.close\(\);/);
+});
+
+test('watching-elsewhere in both menu modes stops propagation and saves feedback first', () => {
+  const menuBlock = source.slice(source.indexOf('seenMenuId === item.id'), source.indexOf("v-else-if=\"item.status === 'awaiting_approval'\""));
+  const elsewhereMatches = menuBlock.match(/@click\.stop="markWatchingElsewhere\(item\)"/g) || [];
+  assert.equal(elsewhereMatches.length, 2, 'watching elsewhere must appear in both Trakt and non-Trakt menus');
+  const method = source.slice(source.indexOf('async markWatchingElsewhere('), source.indexOf('openSeen(item) {'));
+  const feedbackCall = method.indexOf('saveWatchingElsewhereFeedback(');
+  const rejectCall = method.indexOf("this.decideOne('reject'");
+  assert.ok(feedbackCall > -1);
+  assert.ok(rejectCall > -1);
+  assert.ok(feedbackCall < rejectCall);
+  assert.match(method, /this\.seenMenuId = null;/);
+  assert.match(method, /catch \(error\)[\s\S]*?return false;/);
 });

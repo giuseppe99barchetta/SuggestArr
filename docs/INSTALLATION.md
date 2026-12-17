@@ -231,7 +231,7 @@ Best practice:
 - Enable Pause while Seer requests are pending if Seer approvals are part of your flow.
 - Use lower result counts for frequent jobs.
 - Optionally set **Automatic requests per user**. It limits new automated queue entries for each linked media user in a rolling time window; `0` keeps the previous unlimited behavior. Manual requests are not affected.
-- In Requests, use **My feedback** to mark a proposal as interesting, not interesting, already seen, too similar, or save it for later. This is personal to your SuggestArr account and linked media profile; it does not blacklist the item for everyone.
+- In Requests, use **My feedback** to mark a proposal as interesting, not interesting, already seen, watching elsewhere, too similar, or save it for later. This is personal to your SuggestArr account and linked media profile; it does not blacklist the item for everyone.
 - Content details fade in their background artwork once it has loaded. The fade is disabled when your system prefers reduced motion.
 - Positive feedback moves matching candidates earlier; negative feedback excludes them from future automated recommendation jobs for that same account and media profile. Ranking happens inside SuggestArr, so feedback reasons and account/profile identifiers are not sent to TMDb or the configured LLM provider.
 - Choose **No feedback** to delete a saved signal. Feedback is otherwise retained until it is cleared or the SuggestArr account is deleted.
@@ -456,7 +456,7 @@ Users without a linked Trakt account, and everyone while the option is off, keep
 
 - **Whose account:** the Trakt account linked to the media profile of the user who clicked, not the media user the suggestion was made for, and only when that profile is **verified** (assigned by an admin or proven by the media server's sign-in). A self-selected Jellyfin or Emby profile is never written through, since it may name someone else's account.
 - **No duplicate plays:** a movie that already has a play on Trakt gets no new one, and a show only gets plays for its aired episodes that are still unwatched. Saving the same feedback again, changing the rating or retrying is therefore safe. A new play is stamped with the time of the click, because SuggestArr does not know when the title was actually watched.
-- Other feedback (interested, not interested, too similar, save for later) is never sent.
+- Other feedback (interested, not interested, watching elsewhere, too similar, save for later) is never sent.
 - The write happens in the background after the feedback is saved. A Trakt failure is logged and never blocks the feedback or the rejection that follows it.
 - Removing feedback in SuggestArr does not remove the play or rating from Trakt.
 

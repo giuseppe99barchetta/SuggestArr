@@ -752,3 +752,28 @@ def test_feedback_route_succeeds_even_if_scheduling_fails(monkeypatch):
     response = client.put('/api/automation/requests/workflow/5/feedback', json={'feedback': 'already_seen'})
     assert response.status_code == 200
     assert response.get_json()['status'] == 'success'
+
+
+def test_watching_elsewhere_does_not_sync_as_watched_to_trakt(monkeypatch):
+    """Verify watching_elsewhere feedback is accepted by the route without Trakt watch sync."""
+    FakeTraktClient.instances = []
+    db = MagicMock()
+    db.set_suggestion_feedback.return_value = {
+        'feedback': 'watching_elsewhere',
+        'tmdb_id': '77',
+        'media_type': 'movie',
+        'media_user_id': 'plex-a',
+    }
+    client = _client(monkeypatch, db)
+
+    response = client.put(
+        '/api/automation/requests/workflow/5/feedback',
+        json={
+            'feedback': 'watching_elsewhere',
+            'reason_type': 'provider',
+            'reason_text': 'Watching on another platform',
+        },
+    )
+
+    assert response.status_code == 200
+    assert FakeTraktClient.instances == []

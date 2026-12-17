@@ -57,10 +57,11 @@ export const WHATS_NEW = {
     {
       icon: 'fa-bolt',
       tone: 'good',
-      heading: 'Faster rejecting',
-      text: 'The reject confirmation now has a "Don\'t ask again" option, so single rejections happen right away.',
+      heading: 'Faster decisions on suggestions',
+      text: 'The eye menu on suggestion cards can now dismiss a title you will watch on another service, and the reject confirmation has a "Don\'t ask again" option.',
       points: [
-        'Turn the confirmation back on in My profile, under Requests.',
+        'Watching elsewhere is never downloaded, sent to Trakt or suggested again.',
+        'Turn the reject confirmation back on in My profile, under Requests.',
         'Rejecting several requests at once still asks first.',
       ],
     },
