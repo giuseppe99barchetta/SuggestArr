@@ -270,6 +270,20 @@ class TestConfig(unittest.TestCase):
             'client_secret': '',
         })
 
+    def test_sync_integrations_clears_the_shared_ai_address_and_key_when_emptied(self):
+        """Back to OpenAI from a gateway: the old gateway URL must not stay in the DB."""
+        from api_service.blueprints.config.routes import _sync_integrations_from_flat
+
+        db = MagicMock()
+        db.get_integration.return_value = {'api_key': 'gw-key', 'base_url': 'http://gateway:4000/v1', 'model': 'm'}
+
+        _sync_integrations_from_flat(db, {'OPENAI_API_KEY': 'sk-new', 'OPENAI_BASE_URL': '', 'LLM_MODEL': 'm'})
+        db.set_integration.assert_called_once_with('openai', {'api_key': 'sk-new', 'base_url': '', 'model': 'm'})
+
+        db.reset_mock()
+        _sync_integrations_from_flat(db, {'OPENAI_API_KEY': '', 'OPENAI_BASE_URL': 'http://ollama:11434/v1', 'LLM_MODEL': 'm'})
+        db.set_integration.assert_called_once_with('openai', {'api_key': '', 'base_url': 'http://ollama:11434/v1', 'model': 'm'})
+
     def test_migrate_integrations_from_config_accepts_trakt_client_id_only(self):
         manager = object.__new__(DatabaseManager)
         manager.logger = unittest.mock.MagicMock()

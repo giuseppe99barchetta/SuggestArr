@@ -57,6 +57,12 @@ def merge_integration_config(service: str, incoming: Dict[str, Any], existing: D
             {fields[k]: v for k, v in (existing or {}).items() if k in fields},
         )
         incoming = {**incoming, **{k: bound[v] for k, v in fields.items() if v in bound}}
+    elif service == 'openai' and 'base_url' in incoming:
+        bound = bind_flat_credentials(
+            {'OPENAI_BASE_URL': incoming['base_url'], 'OPENAI_API_KEY': incoming.get('api_key')},
+            {'OPENAI_BASE_URL': (existing or {}).get('base_url')},
+        )
+        incoming = {**incoming, 'api_key': bound['OPENAI_API_KEY']}
 
     merged = dict(existing or {})
     for key, value in incoming.items():

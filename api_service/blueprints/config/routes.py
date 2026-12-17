@@ -62,7 +62,10 @@ def _sync_integrations_from_flat(db, flat: dict) -> None:
 
     Missing/redacted keys leave stored values untouched. Explicit empty media
     integration values clear destinations, tokens and sessions; an empty Trakt
-    client secret also clears the old secret for an ID-only app.
+    client secret also clears the old secret for an ID-only app. An empty shared
+    AI address or key clears it too: an empty address means OpenAI itself and a
+    local provider needs no key, so keeping the old value would send requests, or
+    the old key, somewhere the admin no longer chose.
 
     Args:
         db: ``DatabaseManager`` instance.
@@ -75,7 +78,8 @@ def _sync_integrations_from_flat(db, flat: dict) -> None:
         val = flat.get(flat_key)
         if val == _REDACTED:
             continue
-        if val or (service == 'trakt' and db_field == 'client_secret') or service in ('jellyfin', 'seer'):
+        if (val or (service == 'trakt' and db_field == 'client_secret') or service in ('jellyfin', 'seer')
+                or (service == 'openai' and db_field in ('api_key', 'base_url'))):
             service_updates.setdefault(service, {})[db_field] = val
 
     for service, changes in service_updates.items():
