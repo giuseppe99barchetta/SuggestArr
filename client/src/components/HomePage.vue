@@ -62,7 +62,7 @@
             <template v-else>
               <button type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border-0 bg-brand text-[0.8125rem] font-bold text-white disabled:opacity-50" :disabled="actionLoadingId === request.id" aria-label="Approve request" @click="requestApprove(request)">Approve</button>
               <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoadingId === request.id" aria-label="Already seen it" title="Already seen it" @click="openSeen(request)"><i aria-hidden="true" class="fas fa-eye"></i></button>
-              <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-bad disabled:opacity-50" :disabled="actionLoadingId === request.id" aria-label="Reject request" title="Reject" @click="confirmRejectId = request.id"><i aria-hidden="true" class="fas fa-times"></i></button>
+              <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-bad disabled:opacity-50" :disabled="actionLoadingId === request.id" aria-label="Reject request" title="Reject" @click="askReject(request)"><i aria-hidden="true" class="fas fa-times"></i></button>
             </template>
           </template>
           <span v-if="request.rationale" class="line-clamp-2 text-xs italic leading-snug text-ink-3" :title="request.rationale">“{{ request.rationale }}”</span>
@@ -183,7 +183,7 @@ import ApprovalProfileChoice from '@/components/ApprovalProfileChoice.vue';
 import { approvalNeedsDialog, loadSeerServers, serversForItems } from '@/utils/requestProfiles.js';
 import { SEEN_OPTIONS, loadSeenRatingMode, ratedSeenOption, saveSeenFeedback } from '@/utils/suggestionFeedback.js';
 import SeenRatingDialog from '@/components/SeenRatingDialog.vue';
-import { approvalEnabled } from '@/utils/requestApproval.js';
+import { approvalEnabled, confirmsReject } from '@/utils/requestApproval.js';
 import JourneyPanel from '@/components/recap/JourneyPanel.vue';
 import MediaStatusBadge from '@/components/ui/MediaStatusBadge.vue';
 import BackdropCard from '@/components/ui/BackdropCard.vue';
@@ -415,8 +415,14 @@ export default {
       if (!decision || this.actionLoadingId === request.id) return;
       event?.preventDefault();
       if (decision === 'approve') this.requestApprove(request);
-      else if (decision === 'reject') this.confirmRejectId = request.id;
+      else if (decision === 'reject') this.askReject(request);
       else this.openSeen(request);
+    },
+
+    // The inline confirmation is skipped once the user chose "Don't ask again".
+    askReject(request) {
+      if (confirmsReject()) this.confirmRejectId = request.id;
+      else this.decidePending('reject', request.id);
     },
 
     requestApprove(request) {

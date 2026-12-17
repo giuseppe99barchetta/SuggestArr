@@ -54,5 +54,15 @@ export const WHATS_NEW = {
         'Helps you spot titles you can already stream before approving.',
       ],
     },
+    {
+      icon: 'fa-bolt',
+      tone: 'good',
+      heading: 'Faster rejecting',
+      text: 'The reject confirmation now has a "Don\'t ask again" option, so single rejections happen right away.',
+      points: [
+        'Turn the confirmation back on in My profile, under Requests.',
+        'Rejecting several requests at once still asks first.',
+      ],
+    },
   ],
 };

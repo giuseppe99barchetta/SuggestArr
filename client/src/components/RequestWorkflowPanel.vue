@@ -93,6 +93,7 @@
             </li>
           </ul>
           <p class="m-0 rounded-ctl bg-panel-2 p-3 text-sm leading-relaxed text-ink-3"><i aria-hidden="true" class="fas fa-info-circle mr-1.5 text-brand-ink"></i>Rejected items are archived, not blacklisted. Filter requests by <strong>Rejected</strong> to find and request them again.</p>
+          <BaseCheckbox v-if="confirmation.single" v-model="confirmation.dontAsk" :disabled="actionLoading" label="Don't ask again" description="Rejecting a single request will happen right away. You can turn this confirmation back on in My profile." />
         </template>
         <ApprovalProfileChoice v-if="confirmation.action === 'approve'" ref="profileChoice" :servers="serversForItems(servers, confirmation.items)" :media-types="confirmationMediaTypes" />
         <div class="mt-2 flex justify-end gap-2">
@@ -116,11 +117,12 @@ import { approvalNeedsDialog, loadSeerServers, mediaTypesOf, serversForItems } f
 import { approvalNotice, deliveryLabel } from '@/utils/deliveryTarget.js';
 import { SEEN_OPTIONS, loadSeenRatingMode, ratedSeenOption, saveSeenFeedback } from '@/utils/suggestionFeedback.js';
 import SeenRatingDialog from '@/components/SeenRatingDialog.vue';
+import BaseCheckbox from '@/components/common/BaseCheckbox.vue';
 import { notifyRequestsChanged } from '@/utils/requestEvents.js';
-import { chunkIds } from '@/utils/requestApproval.js';
+import { chunkIds, confirmsReject, setConfirmsReject } from '@/utils/requestApproval.js';
 import { keyDecision, swipeDecision, touchPoint } from '@/utils/quickDecision.js';
 export default {
-  name: 'RequestWorkflowPanel', components: { AppDialog, MediaCard, MediaGridSkeleton, StreamingProviderBadges, ApprovalProfileChoice, SeenRatingDialog },
+  name: 'RequestWorkflowPanel', components: { AppDialog, MediaCard, MediaGridSkeleton, StreamingProviderBadges, ApprovalProfileChoice, SeenRatingDialog, BaseCheckbox },
   emits: ['open', 'update:total'],
   props: { statusFilter: { type: String, default: 'all' }, searchQuery: { type: String, default: '' }, mediaType: { type: String, default: 'all' }, requestedFor: { type: String, default: 'all' }, sortBy: { type: String, default: 'date-desc' }, showHeader: { type: Boolean, default: true }, showEmpty: { type: Boolean, default: true }, bulkMode: { type: Boolean, default: false } },
   data() { return { items: [], selected: [], actionLoading: false, loadingAll: false, loadSeq: 0, swipeStart: null, seenMenuId: null, seenOptions: SEEN_OPTIONS, seenRatingMode: false, seenRatingItem: null, jobs: [], jobId: null, loading: false, running: false, pausedMessage: '', pausedJobId: null, search: '', status: this.statusFilter, page: 1, pages: 1, total: 0, confirmation: null, searchTimer: null, observer: null, servers: null, watchProvidersByKey: {}, watchProviderRegion: '', configuredProviderIds: [],
@@ -284,15 +286,17 @@ export default {
       else this.openSeen(item);
     },
     confirmSingle(action, id) {
+      if (action === 'reject' && !confirmsReject()) { this.decideOne('reject', id); return; }
       const item = this.items.find(request => request.id === id);
       this.confirmation = action === 'approve'
         ? { action, ids: [id], items: [item], title: `Send to ${deliveryLabel([item])}`, message: `Send ${item?.title || 'this item'} to ${deliveryLabel([item])}?`, icon: 'fas fa-paper-plane', confirmLabel: 'Send' }
-        : { action, ids: [id], items: [item], title: 'Reject request', message: 'This item will be removed from the approval queue.', icon: 'fas fa-archive', confirmLabel: 'Reject request' };
+        : { action, ids: [id], items: [item], title: 'Reject request', message: 'This item will be removed from the approval queue.', icon: 'fas fa-archive', confirmLabel: 'Reject request', single: true, dontAsk: false };
     },
     confirmRequestAgain(item) { this.confirmation = { action: 'request-again', ids: [item.id], items: [item], removeBlacklist: item.status === 'blacklisted', title: 'Request again', message: item.status === 'blacklisted' ? `Remove this item from the blacklist and send it to ${deliveryLabel([item])}?` : `Send this rejected item to ${deliveryLabel([item])}?`, icon: 'fas fa-paper-plane', confirmLabel: 'Request again' }; },
     async decide() {
       // Read once: the dialog may be gone by the time the last chunk returns.
-      const { action, ids, removeBlacklist } = this.confirmation;
+      const { action, ids, removeBlacklist, dontAsk } = this.confirmation;
+      if (dontAsk) setConfirmsReject(false);
       const decided = [...(this.confirmation.items || [])];
       const profile = action === 'approve' ? this.$refs.profileChoice?.payload() : null;
       this.actionLoading = true;

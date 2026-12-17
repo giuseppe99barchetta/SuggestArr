@@ -163,6 +163,16 @@
           </div>
         </SectionCard>
 
+        <SectionCard icon="fas fa-inbox" title="Requests" description="Saved in this browser.">
+          <button type="button" role="switch" :aria-checked="confirmReject ? 'true' : 'false'" class="flex cursor-pointer items-center gap-3 rounded-ctl border border-edge bg-panel-2 p-3 text-left hover:border-edge-strong" @click="toggleConfirmReject">
+            <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span class="text-sm font-semibold text-ink">Confirm before rejecting</span>
+              <span class="text-xs leading-snug text-ink-4">Ask before a single request is rejected from its card, the R key or a swipe. Rejecting several at once always asks.</span>
+            </span>
+            <ToggleTrack :on="confirmReject" />
+          </button>
+        </SectionCard>
+
         <UserAiProvider v-if="canManageAi && profileUser?.role !== 'admin'" />
 
         <ApiKeysPanel class="flex-1" />
@@ -267,6 +277,7 @@ import UserAvatar from '@/components/ui/UserAvatar.vue';
 import { refreshUserAvatar } from '@/composables/useUserAvatar';
 import { languageOptions, languagePayload } from '@/utils/titleLanguage.js';
 import { readThemeChoice, setThemeChoice } from '@/utils/theme.js';
+import { confirmsReject, setConfirmsReject } from '@/utils/requestApproval.js';
 
 const PROVIDER_META = {
   jellyfin: { label: 'Jellyfin', icon: 'fas fa-server' },
@@ -297,6 +308,7 @@ export default {
   data() {
     return {
       themeChoice: readThemeChoice(),
+      confirmReject: confirmsReject(),
       notifyFormats: CHAT_FORMATS,
       notify: { format: 'discord', url: '' },
       notifySaved: false,
@@ -496,6 +508,11 @@ export default {
   },
 
   methods: {
+    toggleConfirmReject() {
+      this.confirmReject = !this.confirmReject;
+      setConfirmsReject(this.confirmReject);
+    },
+
     chooseTheme(choice) {
       setThemeChoice(choice);
     },

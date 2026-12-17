@@ -32,3 +32,25 @@ export function chunkIds(ids, size = 100) {
   for (let start = 0; start < ids.length; start += size) chunks.push(ids.slice(start, start + size));
   return chunks;
 }
+
+// Per browser, like the theme: on unless turned off from the reject dialog or My profile.
+export const CONFIRM_REJECT_KEY = 'suggestarr_confirm_reject';
+
+/** Whether rejecting a single request asks first. Unreadable storage keeps asking. */
+export function confirmsReject(storage = globalThis.localStorage) {
+  try {
+    return storage?.getItem(CONFIRM_REJECT_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+/** Turn the single-reject confirmation on or off for this browser. */
+export function setConfirmsReject(on, storage = globalThis.localStorage) {
+  try {
+    if (on) storage?.removeItem(CONFIRM_REJECT_KEY);
+    else storage?.setItem(CONFIRM_REJECT_KEY, 'off');
+  } catch {
+    // Without storage the choice lasts only for this visit.
+  }
+}
