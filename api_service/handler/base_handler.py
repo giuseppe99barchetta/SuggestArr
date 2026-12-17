@@ -2,9 +2,10 @@
 Base media handler with shared logic for Plex and Jellyfin handlers.
 """
 import asyncio
+import random
 import re
 from abc import ABC, abstractmethod
-from api_service.services.llm.llm_service import is_llm_configured, get_recommendations_from_history
+from api_service.services.llm.llm_service import MAX_HISTORY_ITEMS, is_llm_configured, get_recommendations_from_history
 from api_service.config.config import load_env_vars
 from api_service.config.config import load_env_vars
 from api_service.services.library_content import load_library_content, merge_content_sets
@@ -12,6 +13,34 @@ from api_service.utils.asyncio_loop import gather_cancelling
 
 # Seed origins whose rating was given inside SuggestArr (watched_media sources).
 _OWN_RATING_ORIGINS = frozenset({'manual', 'csv_import', 'server'})
+
+
+def _rotation_weight(seed):
+    """How likely a seed is to be drawn when an AI job rotates its watch history (#611).
+
+    Liked titles count quadratically (10 -> 16, 9 -> 9, 8 -> 4, 7 -> 1), an unrated watch counts like
+    an 8, and a title rated 6 or lower counts 0: it is used only when liked titles run out.
+    """
+    try:
+        rating = float(seed.get('rating'))
+    except (TypeError, ValueError):
+        return 4.0
+    return (rating - 6) ** 2 if rating > 6 else 0.0
+
+
+def _sample_seeds(seeds, count, rng=random):
+    """Draw ``count`` seeds at random, weighted by ``_rotation_weight``, keeping their order.
+
+    Weighted sampling without replacement (Efraimidis-Spirakis: the ``count`` largest
+    ``u ** (1 / weight)``). Zero-weight seeds only fill the places liked titles cannot.
+    """
+    keyed = []
+    for index, seed in enumerate(seeds):
+        weight = _rotation_weight(seed)
+        keyed.append((rng.random() ** (1 / weight) if weight > 0 else -1.0, index))
+    picked = {index for _, index in sorted(keyed, reverse=True)[:count]}
+    return [seed for index, seed in enumerate(seeds) if index in picked]
+
 
 class BaseMediaHandler(ABC):
     """
@@ -28,6 +57,10 @@ class BaseMediaHandler(ABC):
     3. Implement _populate_existing_content_sets() to extract client-specific content
     4. Implement _request_llm_recommendation() for handler-specific request logic
     """
+
+    # AI jobs only: draw the watched titles from the whole history instead of the top ones (#611).
+    rotate_history = False
+
     
     def __init__(self, seer_client, tmdb_client, logger,
                  max_similar_movie, max_similar_tv, library_anime_map=None,
@@ -232,7 +265,10 @@ class BaseMediaHandler(ABC):
         Seeds of a media type this job does not request (its ``max_similar_*`` is 0)
         are dropped before the cap, so they cannot take the job's ``max_content`` slots.
 
-        Returns the merged list truncated to ``self.max_content`` items.
+        Returns the merged list truncated to ``self.max_content`` items. An AI job with
+        ``rotate_history`` instead draws up to ``max_content`` seeds (``MAX_HISTORY_ITEMS`` per media
+        type at most) from
+        the whole list, weighted towards liked titles (#611), so each run sees a different slice.
         """
         if not seeds:
             return []
@@ -273,6 +309,13 @@ class BaseMediaHandler(ABC):
                 "No seeds of this job's media type; %d seed(s) of other media types skipped",
                 other_type,
             )
+        # Each media type's prompt holds at most MAX_HISTORY_ITEMS titles: draw no more than reach them.
+        media_types = {seed.get("media_type") for seed in deduped}
+        rotate_count = min(self.max_content, MAX_HISTORY_ITEMS * len(media_types))
+        if self.use_llm and self.rotate_history and len(deduped) > rotate_count:
+            self.logger.info("AI history rotation: drew %d of %d merged seeds", rotate_count, len(deduped))
+            # Strongest first is kept, since the order of the full list is preserved.
+            return _sample_seeds(deduped, rotate_count)
         if len(deduped) > self.max_content:
             self.logger.info(
                 "Merged seeds capped from %d to %d (max_content)",

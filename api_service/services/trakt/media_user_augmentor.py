@@ -66,6 +66,8 @@ class TraktWatchHistorySource:
         self.db = db or DatabaseManager()
         self.logger = logger or LoggerManager.get_logger("TraktWatchHistorySource")
         self.max_content = max_content
+        # AI history rotation draws from every rating; Trakt returns them all in one request anyway.
+        self.all_ratings = False
         self.resolver = TraktAccountResolver(self.db)
         self._use_as_seed_override = use_as_seed
         self._use_as_exclusion_override = use_as_exclusion
@@ -102,7 +104,8 @@ class TraktWatchHistorySource:
                 if not self.use_ratings:
                     return items
                 try:
-                    items += [self._rating_seed(item) for item in await client.get_ratings(self.max_content)]
+                    items += [self._rating_seed(item) for item in await client.get_ratings(
+                        None if self.all_ratings else self.max_content)]
                 except Exception as exc:
                     self.logger.warning("Trakt ratings failed for media user %s: %s", media_user_identity_id, exc)
                 return items

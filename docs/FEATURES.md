@@ -232,6 +232,15 @@ Recommendation jobs with **Use AI recommendations** checked show a **Taste conte
 - It only applies in AI mode. Standard (TMDb) jobs ignore it, and a job that falls back to TMDb because the LLM is unavailable does too.
 - It is preference data, not instructions: it cannot change the output format, and the job's filters (genres, ratings, years, streaming exclusions and so on) still decide what gets requested.
 
+### Rotate watch history
+
+AI recommendation jobs send the model at most 20 watched titles per media type. Without rotation these are always the highest-rated ones, so a long history stays mostly unseen and consecutive runs suggest the same things. With **Rotate watch history** (under **Taste context**, on by default for new AI jobs) each run draws its titles at random from the whole history, weighted towards what you rated highest:
+
+- A 10/10 is drawn 16 times as often as a 7/10 (weights 10: 16, 9: 9, 8: 4, 7: 1); an unrated watch counts like an 8/10. Titles rated 6 or lower are used only when there are not enough liked ones.
+- It draws **Watched items to analyse** titles (at most 20 per media type, all that reach the prompt) and keeps them strongest first.
+- With **Use Trakt ratings**, it draws from every Trakt rating, not only the newest ones.
+- Titles you watched are still excluded from suggestions, whichever were drawn. Standard (TMDb) jobs and jobs saved before this option keep using the top titles until you turn it on.
+
 ### Docker Compose with Ollama
 
 See the Ollama example in the [Installation Guide](INSTALLATION.md#ai-recommendations-and-ai-search).

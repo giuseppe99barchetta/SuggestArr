@@ -399,6 +399,11 @@ class RecommendationAutomation:
 
         # Job-level taste description for AI mode (favourite filmmakers, tone, what to avoid).
         # Read the handler's resolved flag: use_llm=None falls back to ENABLE_ADVANCED_ALGORITHM.
+        if self.media_handler.use_llm and job_filters.get('rotate_history') is True:
+            self.media_handler.rotate_history = True
+            if self.media_handler.trakt_augmentor is not None:
+                self.media_handler.trakt_augmentor.source.all_ratings = True
+            self.logger.info("AI history rotation on: watched titles are drawn from the whole history.")
         if self.media_handler.use_llm:
             from api_service.services.llm.llm_service import normalize_job_context
             llm_context = normalize_job_context(job_filters.get('llm_context'))

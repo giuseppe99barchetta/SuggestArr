@@ -223,7 +223,7 @@ class TraktClient(BaseHTTPClient):
         """Return the user's most recently rated movies and shows.
 
         Args:
-            limit: Maximum number of rated titles to return, newest rating first.
+            limit: Maximum number of rated titles to return, newest rating first; ``None`` for all.
 
         Returns:
             list[dict[str, Any]]: Items with ``tmdb_id``, ``media_type``, ``title``,

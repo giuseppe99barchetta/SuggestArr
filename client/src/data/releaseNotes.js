@@ -68,11 +68,11 @@ export const WHATS_NEW = {
     {
       icon: 'fa-brain',
       tone: 'brand',
-      heading: 'Reasoning effort for any AI provider',
-      text: 'Reasoning effort can now be sent to OpenAI-compatible providers that support it, and recommendation jobs get a configurable timeout.',
+      heading: 'Better AI recommendation jobs',
+      text: 'Each run can draw a fresh slice of your watch history, and reasoning effort can now reach any OpenAI-compatible provider that supports it.',
       points: [
+        'Rotate watch history favours your top-rated titles without always sending the same ones.',
         'Turn on Send to any provider under AI provider, Advanced AI settings.',
-        'People with their own AI provider choose this for themselves.',
         'Raise the job timeout for slow local models.',
       ],
     },
