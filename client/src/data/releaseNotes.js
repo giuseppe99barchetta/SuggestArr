@@ -64,5 +64,16 @@ export const WHATS_NEW = {
         'Rejecting several requests at once still asks first.',
       ],
     },
+    {
+      icon: 'fa-brain',
+      tone: 'brand',
+      heading: 'Reasoning effort for any AI provider',
+      text: 'Reasoning effort can now be sent to OpenAI-compatible providers that support it, and recommendation jobs get a configurable timeout.',
+      points: [
+        'Turn on Send to any provider under AI provider, Advanced AI settings.',
+        'People with their own AI provider choose this for themselves.',
+        'Raise the job timeout for slow local models.',
+      ],
+    },
   ],
 };

@@ -513,7 +513,8 @@ def get_user_openai_config():
     set up by the administrator.
 
     Returns:
-        200 JSON with openai_api_key (masked), openai_base_url and llm_model
+        200 JSON with openai_api_key (masked), openai_base_url, llm_model, reasoning_effort
+            ('' = the shared level) and reasoning_effort_any_provider
         401/403 when the caller may not manage AI settings
         404 when no personal provider exists (the shared one is used)
     """
@@ -529,6 +530,8 @@ def get_user_openai_config():
         'openai_api_key': _mask_secret(stored['api_key']) if stored['api_key'] else '',
         'openai_base_url': stored['base_url'],
         'llm_model': stored['model'],
+        'reasoning_effort': stored['reasoning_effort'],
+        'reasoning_effort_any_provider': stored['reasoning_effort_any_provider'],
     }), 200
 
 
@@ -544,6 +547,9 @@ def save_user_openai_config():
       openai_api_key (str, optional) - API key (not needed for a local provider)
       openai_base_url (str, optional) - address of an OpenAI-compatible provider
       llm_model (str, optional) - model name; the shared model setting is used when empty
+      reasoning_effort (str, optional) - '', low, medium or high; '' uses the shared level
+      reasoning_effort_any_provider (bool, optional) - send the effort even when SuggestArr does not
+          know the provider/model accepts it; default false
     At least a key or an address is required.
 
     Returns:
@@ -563,6 +569,13 @@ def save_user_openai_config():
         if not isinstance(value, str) or len(value.strip()) > limit:
             return jsonify({'error': f'{name} must be a string of at most {limit} characters'}), 400
         fields[name] = value.strip()
+    reasoning_effort = data.get('reasoning_effort', '')
+    if not isinstance(reasoning_effort, str) or reasoning_effort.strip().lower() not in ('', 'low', 'medium', 'high'):
+        return jsonify({'error': 'reasoning_effort must be one of "", low, medium or high'}), 400
+    reasoning_effort = reasoning_effort.strip().lower()
+    any_provider = data.get('reasoning_effort_any_provider', False)
+    if not isinstance(any_provider, bool):
+        return jsonify({'error': 'reasoning_effort_any_provider must be a boolean'}), 400
     base_url = fields['openai_base_url']
     if base_url:
         from urllib.parse import urlparse
@@ -592,7 +605,9 @@ def save_user_openai_config():
             provider='openai',
             external_user_id=str(user_id),
             external_username=g.current_user.get('username', 'user'),
-            access_token=json.dumps({'api_key': api_key, 'base_url': base_url, 'model': fields['llm_model']}),
+            access_token=json.dumps({'api_key': api_key, 'base_url': base_url, 'model': fields['llm_model'],
+                                     'reasoning_effort': reasoning_effort,
+                                     'reasoning_effort_any_provider': any_provider}),
         )
     except Exception as e:
         logger.error(f'Error saving user OpenAI config: {e}', exc_info=True)

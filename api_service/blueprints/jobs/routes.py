@@ -1496,11 +1496,15 @@ def test_llm_connection():
     """
     Test the LLM connection by making a real API call with the provided configuration.
 
-    Accepts OPENAI_API_KEY, OPENAI_BASE_URL, and LLM_MODEL in the request body.
+    Accepts OPENAI_API_KEY, OPENAI_BASE_URL and LLM_MODEL in the request body, plus the
+    generation settings LLM_TEMPERATURE, LLM_REASONING_EFFORT and LLM_REASONING_EFFORT_ANY_PROVIDER,
+    which are sent the way a recommendation job sends them, so a provider that rejects them fails here.
     Returns success or a descriptive error message.
     """
     try:
+        import httpx
         from openai import OpenAI
+        from api_service.services.llm.llm_service import _LLM_TIMEOUT_SECONDS, _resolve_generation_settings
 
         data = request.get_json() or {}
         api_key = (data.get('OPENAI_API_KEY') or '').strip()
@@ -1514,11 +1518,19 @@ def test_llm_connection():
             else:
                 return jsonify({'status': 'error', 'message': 'API Key is required for cloud providers.'}), 400
 
-        client_kwargs = {'api_key': api_key}
+        # The request holds the only web worker, so keep it short; connect keeps the SDK's 5 s.
+        client_kwargs = {'api_key': api_key, 'timeout': httpx.Timeout(_LLM_TIMEOUT_SECONDS, connect=5.0)}
         if base_url:
             client_kwargs['base_url'] = base_url
 
         client = OpenAI(**client_kwargs)
+        settings = _resolve_generation_settings({
+            'OPENAI_BASE_URL': base_url or '',
+            'LLM_TEMPERATURE': data.get('LLM_TEMPERATURE', 'legacy'),
+            'LLM_REASONING_EFFORT': data.get('LLM_REASONING_EFFORT') or '',
+            'LLM_REASONING_EFFORT_ANY_PROVIDER': data.get('LLM_REASONING_EFFORT_ANY_PROVIDER') is True,
+        }, model, legacy_temperature=0.7)
+        generation = {key: value for key, value in settings.items() if value is not None}
 
         # Make a minimal completion to verify the connection and credentials.
         # max_completion_tokens is used instead of the deprecated max_tokens to
@@ -1529,6 +1541,7 @@ def test_llm_connection():
             model=model,
             messages=[{'role': 'user', 'content': 'Hi'}],
             max_completion_tokens=16,
+            **generation,
         )
 
         return jsonify({'status': 'success', 'message': 'Connection successful!'}), 200

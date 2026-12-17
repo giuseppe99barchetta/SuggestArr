@@ -20,6 +20,7 @@ from api_service.config.config import (
     validate_request_backend,
     validate_seer_expiry_settings,
     validate_season_followup_settings,
+    validate_llm_settings,
 )
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
@@ -415,6 +416,7 @@ class ConfigService:
         """
         validate_seer_expiry_settings(data.get("settings") or {})
         validate_season_followup_settings(data.get("settings") or {})
+        validate_llm_settings(data.get("settings") or {})
         version = data.get("version")
         if version != CURRENT_VERSION:
             raise ValueError(

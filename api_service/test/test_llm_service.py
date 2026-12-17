@@ -244,6 +244,64 @@ class TestGenerationSettings(unittest.TestCase):
 
         self.assertIsNone(settings["reasoning_effort"])
 
+    def test_any_provider_switch_sends_reasoning_effort_to_a_compatible_gateway(self):
+        config = {**_GPT5_UNSET_TEMPERATURE_CONFIG, "OPENAI_BASE_URL": "http://localhost:4000/v1",
+                  "LLM_REASONING_EFFORT_ANY_PROVIDER": True}
+
+        self.assertEqual(_resolve_generation_settings(config, "qwen3-alias", legacy_temperature=0.7)["reasoning_effort"], "high")
+        self.assertIsNone(_resolve_generation_settings({**config, "LLM_REASONING_EFFORT_ANY_PROVIDER": False},
+                                                       "qwen3-alias", legacy_temperature=0.7)["reasoning_effort"])
+
+    def test_any_provider_switch_still_omits_an_empty_or_invalid_effort(self):
+        for effort in ("", "extreme"):
+            config = {"LLM_REASONING_EFFORT": effort, "LLM_REASONING_EFFORT_ANY_PROVIDER": True,
+                      "OPENAI_BASE_URL": "http://localhost:4000/v1"}
+            self.assertIsNone(_resolve_generation_settings(config, "m", legacy_temperature=0.7)["reasoning_effort"])
+
+    def test_only_a_true_switch_counts(self):
+        config = {"LLM_REASONING_EFFORT": "low", "LLM_REASONING_EFFORT_ANY_PROVIDER": "true",
+                  "OPENAI_BASE_URL": "http://localhost:4000/v1"}
+        self.assertIsNone(_resolve_generation_settings(config, "m", legacy_temperature=0.7)["reasoning_effort"])
+
+
+class TestLlmJobTimeout(unittest.TestCase):
+
+    def test_valid_values_are_used_and_anything_else_falls_back_to_120(self):
+        from api_service.services.llm.llm_service import llm_job_timeout
+        self.assertEqual(llm_job_timeout({"LLM_TIMEOUT_SECONDS": 30}), 30)
+        self.assertEqual(llm_job_timeout({"LLM_TIMEOUT_SECONDS": 600}), 600)
+        for bad in (None, 29, 601, "300", True, 300.0):
+            self.assertEqual(llm_job_timeout({"LLM_TIMEOUT_SECONDS": bad}), 120, bad)
+        self.assertEqual(llm_job_timeout({}), 120)
+
+    def test_recommendation_jobs_use_the_configured_timeout_and_ai_search_keeps_120(self):
+        from api_service.services.llm import llm_service
+        config = {"OPENAI_API_KEY": "k", "LLM_TIMEOUT_SECONDS": 450, **_DEFAULT_CONFIG}
+        built = []
+        real = llm_service.get_llm_client
+
+        def spy(*args, **kwargs):
+            client = real(*args, **kwargs)
+            built.append(client.timeout)
+            return None  # stop before any request
+
+        with patch("api_service.services.llm.llm_service.get_llm_client", side_effect=spy), \
+             patch("api_service.services.llm.llm_service.ConfigService.get_runtime_config", return_value=config):
+            asyncio.run(get_recommendations_from_history([{"title": "Film A"}], max_results=1))
+            asyncio.run(llm_service.interpret_search_query("q", [], user_id=None))
+        self.assertEqual(built, [450, 120])
+
+    def test_the_public_only_client_gets_the_same_timeout(self):
+        from api_service.services.llm import llm_service
+        config = {"OPENAI_API_KEY": "k", "OPENAI_BASE_URL": "https://api.example.com/v1", "_LLM_PUBLIC_ONLY": True}
+        from api_service.services.http.public_only_transport import PublicOnlyTransport
+        client = llm_service.get_llm_client(config=config, timeout=321)
+        self.assertIsNotNone(client)
+        self.assertIsInstance(client._client._transport, PublicOnlyTransport)
+        self.assertEqual(client.timeout, 321)
+        self.assertEqual(client._client.timeout.read, 321)
+
+
 class TestCallWithValidation(unittest.IsolatedAsyncioTestCase):
 
     def _make_client(self, *responses):

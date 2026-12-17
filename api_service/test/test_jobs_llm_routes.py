@@ -59,6 +59,43 @@ class TestLlmConnectionRoute(unittest.TestCase):
         self.assertNotIn('max_tokens', calls[0])
 
 
+    def _test(self, body):
+        calls, clients = [], []
+
+        class FakeCompletions:
+            def create(self, **kwargs):
+                calls.append(kwargs)
+                return object()
+
+        class FakeOpenAI:
+            def __init__(self, **kwargs):
+                clients.append(kwargs)
+                self.chat = types.SimpleNamespace(completions=FakeCompletions())
+
+        with patch('openai.OpenAI', FakeOpenAI):
+            response = self.client.post('/api/jobs/llm-test', json={
+                'OPENAI_API_KEY': 'k', 'LLM_MODEL': 'qwen-alias', **body})
+        self.assertEqual(response.status_code, 200)
+        return calls[0], clients[0]
+
+    def test_llm_connection_sends_generation_settings_like_a_job(self):
+        gateway = {'OPENAI_BASE_URL': 'https://gateway.example/v1', 'LLM_REASONING_EFFORT': 'high'}
+        sent, _ = self._test(gateway)
+        self.assertEqual(sent['temperature'], 0.7)  # 'legacy' when omitted, like recommendation jobs
+        self.assertNotIn('reasoning_effort', sent)  # automatic rule: not OpenAI
+        sent, _ = self._test({**gateway, 'LLM_REASONING_EFFORT_ANY_PROVIDER': True, 'LLM_TEMPERATURE': 'unset'})
+        self.assertEqual(sent['reasoning_effort'], 'high')
+        self.assertNotIn('temperature', sent)
+        # direct OpenAI with a GPT-5 model gets it automatically, as in real requests
+        sent, _ = self._test({'LLM_MODEL': 'gpt-5.6', 'LLM_REASONING_EFFORT': 'low', 'LLM_TEMPERATURE': '0.2'})
+        self.assertEqual((sent['reasoning_effort'], sent['temperature']), ('low', 0.2))
+
+    def test_llm_connection_keeps_a_short_timeout_with_the_sdk_connect_limit(self):
+        _, client = self._test({'OPENAI_BASE_URL': 'https://gateway.example/v1'})
+        timeout = client['timeout']
+        self.assertEqual((timeout.read, timeout.write, timeout.pool, timeout.connect), (120, 120, 120, 5.0))
+
+
 class TestAsyncLoopCleanup(unittest.TestCase):
     def test_run_coroutine_sync_drains_pending_cleanup_task(self):
         state = {"closed": False}

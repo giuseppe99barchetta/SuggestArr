@@ -116,6 +116,8 @@ class TestConfig(unittest.TestCase):
         "LLM_MODEL": "gpt-4-0613",
         "LLM_TEMPERATURE": "legacy",
         "LLM_REASONING_EFFORT": "",
+        "LLM_REASONING_EFFORT_ANY_PROVIDER": False,
+        "LLM_TIMEOUT_SECONDS": 120,
         "SEARXNG_BASE_URL": "http://searxng:8080",
         "TRAKT_CLIENT_ID": "trakt-client-id",
         "TRAKT_CLIENT_SECRET": "trakt-client-secret",
@@ -855,6 +857,58 @@ class TestConfig(unittest.TestCase):
         save_config_section('services', {'TMDB_API_KEY': 'updated_key'})
         updated = load_env_vars()
         self.assertEqual(updated['TMDB_API_KEY'], 'updated_key')
+
+    def test_llm_settings_are_in_the_advanced_section(self):
+        sections = get_config_sections()
+        self.assertIn('LLM_REASONING_EFFORT_ANY_PROVIDER', sections['advanced'])
+        self.assertIn('LLM_TIMEOUT_SECONDS', sections['advanced'])
+
+    def test_llm_settings_are_validated_when_submitted(self):
+        from api_service.config.config import validate_llm_settings
+        validate_llm_settings({})
+        validate_llm_settings({'LLM_TIMEOUT_SECONDS': 30, 'LLM_REASONING_EFFORT_ANY_PROVIDER': True})
+        validate_llm_settings({'LLM_TIMEOUT_SECONDS': 600})
+        for bad in (29, 601, '120', True, 120.0, None):
+            with self.assertRaises(ValueError):
+                validate_llm_settings({'LLM_TIMEOUT_SECONDS': bad})
+        with self.assertRaises(ValueError):
+            validate_llm_settings({'LLM_REASONING_EFFORT_ANY_PROVIDER': 'true'})
+        config = {key: val() for key, val in get_default_values().items()}
+        with self.assertRaises(ValueError):
+            save_env_vars({**config, 'LLM_TIMEOUT_SECONDS': 5})
+
+    def _write_malformed_llm_settings(self):
+        config = {key: val() for key, val in get_default_values().items()}
+        save_env_vars(config)
+        with open(self._tmp.name, encoding='utf-8') as file:
+            stored = yaml.safe_load(file)
+        stored.update({'LLM_TIMEOUT_SECONDS': '120', 'LLM_REASONING_EFFORT_ANY_PROVIDER': 'yes'})
+        with open(self._tmp.name, 'w', encoding='utf-8') as file:
+            yaml.safe_dump(stored, file)
+        load_env_vars(force_reload=True)  # drop the cached, valid config
+
+    def _assert_llm_defaults(self):
+        loaded = load_env_vars(force_reload=True)
+        self.assertEqual((loaded['LLM_TIMEOUT_SECONDS'], loaded['LLM_REASONING_EFFORT_ANY_PROVIDER']), (120, False))
+
+    def test_a_hand_edited_invalid_llm_setting_is_loaded_as_default(self):
+        self._write_malformed_llm_settings()
+        self._assert_llm_defaults()
+
+    def test_a_hand_edited_invalid_llm_setting_does_not_block_an_unrelated_section_save(self):
+        self._write_malformed_llm_settings()
+        save_config_section('services', {'TMDB_API_KEY': 'other-change'})
+        self.assertEqual(load_env_vars(force_reload=True)['TMDB_API_KEY'], 'other-change')
+        self._assert_llm_defaults()
+
+    def test_a_hand_edited_invalid_llm_setting_does_not_block_an_import_that_omits_it(self):
+        self._write_malformed_llm_settings()
+        self._db_manager_cls.return_value.get_all_integrations.return_value = {}
+        self._db_manager_cls.return_value.refresh_config.return_value = None
+        config_service.ConfigService.import_config({
+            'version': config_service.CURRENT_VERSION, 'settings': {'LOG_LEVEL': 'INFO'},
+        })
+        self._assert_llm_defaults()
 
     def test_save_config_section_invalid_raises_value_error(self):
         # lines 278-280: unknown section → ValueError

@@ -72,12 +72,21 @@
                   <span class="text-xs font-normal text-ink-4">Use <code>legacy</code> to keep current behavior (0.7 for recommendations, 0.8 for AI Search). Clear and save to omit the parameter, or enter a value from 0 to 2.</span>
                 </label>
 
-                <label class="ui-label" for="llmReasoningEffort">
-                  Reasoning effort
-                  <select id="llmReasoningEffort" v-model="localConfig.LLM_REASONING_EFFORT" class="ui-input" :disabled="isLoading">
-                    <option v-for="option in reasoningEffortOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                  </select>
-                  <span class="text-xs font-normal text-ink-4">Sent only to direct OpenAI GPT-5 and o-series models. Other OpenAI-compatible provider/model combinations omit it.</span>
+                <div class="flex flex-col gap-2">
+                  <label class="ui-label" for="llmReasoningEffort">
+                    Reasoning effort
+                    <select id="llmReasoningEffort" v-model="localConfig.LLM_REASONING_EFFORT" class="ui-input" :disabled="isLoading">
+                      <option v-for="option in reasoningEffortOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                    </select>
+                    <span class="text-xs font-normal text-ink-4">Sent automatically to direct OpenAI GPT-5 and o-series models. Turn on <strong>Send to any provider</strong> for an OpenAI-compatible provider that supports it; a provider that does not may reject every request.</span>
+                  </label>
+                  <BaseCheckbox v-model="localConfig.LLM_REASONING_EFFORT_ANY_PROVIDER" :disabled="isLoading" label="Send to any provider" description="Use Test connection to check that your provider accepts it." />
+                </div>
+
+                <label class="ui-label" for="llmTimeoutSeconds">
+                  Recommendation job timeout (seconds)
+                  <input id="llmTimeoutSeconds" v-model.number="localConfig.LLM_TIMEOUT_SECONDS" type="number" min="30" max="600" step="1" class="ui-input" :disabled="isLoading" />
+                  <span class="text-xs font-normal text-ink-4">How long each AI request of a recommendation job may wait for the provider, from 30 to 600. Raise it for slow local models. Retries can add to the total. AI Search keeps 120 seconds.</span>
                 </label>
 
                 <label class="ui-label md:col-span-2" for="searxngBaseUrl">
@@ -687,6 +696,8 @@ export default {
           LLM_MODEL: 'gpt-4o-mini',
           LLM_TEMPERATURE: 'legacy',
           LLM_REASONING_EFFORT: '',
+          LLM_REASONING_EFFORT_ANY_PROVIDER: false,
+          LLM_TIMEOUT_SECONDS: 120,
           SEARXNG_BASE_URL: '',
           ENABLE_SOCIAL_FEATURES: false,
           ENABLE_VISUAL_EFFECTS: true,
@@ -858,8 +869,12 @@ export default {
         return;
       }
       const cidrText = String(this.localConfig.AUTH_TRUSTED_CIDRS || '').trim();
-      const temperatureText = String(this.localConfig.LLM_TEMPERATURE ?? '').trim();
-      const temperature = temperatureText.toLowerCase() === 'legacy' ? 'legacy' : temperatureText;
+      const temperature = this.llmTemperatureValue();
+      const llmTimeout = this.localConfig.LLM_TIMEOUT_SECONDS;
+      if (!Number.isInteger(llmTimeout) || llmTimeout < 30 || llmTimeout > 600) {
+        this.$toast.error('Recommendation job timeout must be a whole number of seconds from 30 to 600.');
+        return;
+      }
       const authMode = this.authModeOptions.some(option => option.value === this.localConfig.AUTH_MODE)
         ? this.localConfig.AUTH_MODE
         : 'enabled';
@@ -910,6 +925,8 @@ export default {
             LLM_MODEL: this.localConfig.LLM_MODEL || 'gpt-4o-mini',
             LLM_TEMPERATURE: temperature || 'unset',
             LLM_REASONING_EFFORT: this.localConfig.LLM_REASONING_EFFORT || '',
+            LLM_REASONING_EFFORT_ANY_PROVIDER: this.localConfig.LLM_REASONING_EFFORT_ANY_PROVIDER === true,
+            LLM_TIMEOUT_SECONDS: llmTimeout,
             SEARXNG_BASE_URL: this.localConfig.SEARXNG_BASE_URL || '',
             ENABLE_SOCIAL_FEATURES: this.localConfig.ENABLE_SOCIAL_FEATURES || false,
             ENABLE_VISUAL_EFFECTS: this.localConfig.ENABLE_VISUAL_EFFECTS !== false,
@@ -931,6 +948,12 @@ export default {
       }
     },
 
+    // The temperature as saved: 'legacy', '' (omit, saved as 'unset') or a number as text.
+    llmTemperatureValue() {
+      const text = String(this.localConfig.LLM_TEMPERATURE ?? '').trim();
+      return text.toLowerCase() === 'legacy' ? 'legacy' : text;
+    },
+
     async testLlmConnection() {
       this.isTestingLlm = true;
       try {
@@ -938,6 +961,10 @@ export default {
           OPENAI_API_KEY: this.localConfig.OPENAI_API_KEY || '',
           OPENAI_BASE_URL: this.localConfig.OPENAI_BASE_URL || '',
           LLM_MODEL: this.localConfig.LLM_MODEL || 'gpt-4o-mini',
+          // Sent like a recommendation job sends them, so a provider that rejects them fails here.
+          LLM_TEMPERATURE: this.llmTemperatureValue() || 'unset',
+          LLM_REASONING_EFFORT: this.localConfig.LLM_REASONING_EFFORT || '',
+          LLM_REASONING_EFFORT_ANY_PROVIDER: this.localConfig.LLM_REASONING_EFFORT_ANY_PROVIDER === true,
         });
         if (response.data.status === 'success') {
           this.llmStatus = 'ok';
@@ -970,6 +997,8 @@ export default {
         LLM_MODEL: 'gpt-4o-mini',
         LLM_TEMPERATURE: 'legacy',
         LLM_REASONING_EFFORT: '',
+        LLM_REASONING_EFFORT_ANY_PROVIDER: false,
+        LLM_TIMEOUT_SECONDS: 120,
         SEARXNG_BASE_URL: '',
         ENABLE_SOCIAL_FEATURES: false,
         ENABLE_VISUAL_EFFECTS: true,

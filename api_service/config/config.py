@@ -147,6 +147,7 @@ def load_env_vars(force_reload: bool = False):
         resolved_config = {key: config_data.get(key, default_value()) for key, default_value in get_default_values().items()}
         # Parse JSON string fields
         resolved_config = _parse_json_fields(resolved_config)
+        resolved_config = _normalize_llm_settings(resolved_config)
         resolved_config = merge_db_integrations_into_flat(resolved_config)
         # Configs created before the setup flag existed are complete when their required values are.
         if 'SETUP_COMPLETED' not in config_data:
@@ -236,6 +237,10 @@ def get_default_values():
         # Preserve per-flow historic values unless the user explicitly overrides or unsets them.
         'LLM_TEMPERATURE': lambda: 'legacy',
         'LLM_REASONING_EFFORT': lambda: '',
+        # Send LLM_REASONING_EFFORT to any OpenAI-compatible provider, not only known OpenAI models.
+        'LLM_REASONING_EFFORT_ANY_PROVIDER': lambda: False,
+        # Per-request timeout, in seconds, of the LLM calls made by recommendation jobs.
+        'LLM_TIMEOUT_SECONDS': lambda: 120,
         'SEARXNG_BASE_URL': lambda: '',
         'TRAKT_CLIENT_ID': lambda: '',
         'TRAKT_CLIENT_SECRET': lambda: '',
@@ -318,6 +323,47 @@ def validate_season_followup_settings(config_data):
     if type(days) is not int or not 1 <= days <= 3650:
         raise ValueError('SEASON_FOLLOWUP_WINDOW_DAYS must be an integer between 1 and 3650')
     season_followup_exclude_label(config_data.get('SEASON_FOLLOWUP_EXCLUDE_TAG', ''))
+
+
+LLM_TIMEOUT_RANGE = (30, 600)
+
+
+def _llm_timeout_valid(value):
+    """Return whether ``value`` is an allowed ``LLM_TIMEOUT_SECONDS`` (an int, bools excluded)."""
+    return type(value) is int and LLM_TIMEOUT_RANGE[0] <= value <= LLM_TIMEOUT_RANGE[1]
+
+
+def validate_llm_settings(config_data):
+    """Reject invalid LLM reasoning-effort switch and job timeout values.
+
+    :param config_data: Settings being saved or imported; missing keys are not checked.
+    :raises ValueError: With a user-facing message when a value is invalid.
+    """
+    if not isinstance(config_data.get('LLM_REASONING_EFFORT_ANY_PROVIDER', False), bool):
+        raise ValueError('LLM_REASONING_EFFORT_ANY_PROVIDER must be a boolean')
+    if not _llm_timeout_valid(config_data.get('LLM_TIMEOUT_SECONDS', 120)):
+        low, high = LLM_TIMEOUT_RANGE
+        raise ValueError(f'LLM_TIMEOUT_SECONDS must be an integer between {low} and {high}')
+
+
+def _normalize_llm_settings(config_data):
+    """Replace hand-edited invalid LLM settings in config.yaml by their defaults.
+
+    The save path validates the merged config, so without this a bad value typed into config.yaml
+    would block every later save, including unrelated sections and imports that omit the key.
+
+    :param config_data: Loaded configuration, changed in place.
+    :return: The same dict.
+    """
+    if not isinstance(config_data.get('LLM_REASONING_EFFORT_ANY_PROVIDER'), bool):
+        logger.warning('Invalid LLM_REASONING_EFFORT_ANY_PROVIDER=%r in config.yaml; using false.',
+                       config_data.get('LLM_REASONING_EFFORT_ANY_PROVIDER'))
+        config_data['LLM_REASONING_EFFORT_ANY_PROVIDER'] = False
+    if not _llm_timeout_valid(config_data.get('LLM_TIMEOUT_SECONDS')):
+        logger.warning('Invalid LLM_TIMEOUT_SECONDS=%r in config.yaml; using 120.',
+                       config_data.get('LLM_TIMEOUT_SECONDS'))
+        config_data['LLM_TIMEOUT_SECONDS'] = 120
+    return config_data
 
 
 def season_followup_exclude_label(value):
@@ -421,6 +467,7 @@ def save_env_vars(config_data):
     """
     validate_seer_expiry_settings(config_data)
     validate_season_followup_settings(config_data)
+    validate_llm_settings(config_data)
     # Keys missing from the payload are stored as their defaults, so validate that effective view.
     validate_request_backend({**get_config_values(), **config_data}, load_env_vars())
     from api_service.utils.ssrf_guard import normalize_base_url
@@ -519,7 +566,8 @@ def get_config_sections():
                      'SEASON_FOLLOWUP_WINDOW_DAYS', 'SEASON_FOLLOWUP_ONLY_SUGGESTARR',
                      'SEASON_FOLLOWUP_EXCLUDE_TAG',
                      'OPENAI_API_KEY', 'OPENAI_BASE_URL',
-                     'LLM_MODEL', 'LLM_TEMPERATURE', 'LLM_REASONING_EFFORT', 'SEARXNG_BASE_URL',
+                     'LLM_MODEL', 'LLM_TEMPERATURE', 'LLM_REASONING_EFFORT', 'LLM_REASONING_EFFORT_ANY_PROVIDER',
+                     'LLM_TIMEOUT_SECONDS', 'SEARXNG_BASE_URL',
                      'SUBPATH', 'ALLOW_REGISTRATION', 'REGISTRATION_DEFAULT_TABS',
                      'AUTH_MODE', 'AUTH_TRUSTED_CIDRS', 'AUTH_TRUSTED_PROXY_CIDRS', 'AUTH_BYPASS_USERNAME',
                      'AUTH_TRUSTED_HEADER', 'AUTH_TRUSTED_HEADER_AUTO_CREATE']
