@@ -28,6 +28,7 @@ Security decisions
   to support anomaly detection without leaking credentials to log consumers.
 """
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, request, jsonify, make_response, g
@@ -191,6 +192,9 @@ def auth_status():
 # Public: first-run admin creation
 # ---------------------------------------------------------------------------
 
+_setup_lock = threading.Lock()
+
+
 @auth_bp.route('/setup', methods=['POST'])
 @limiter.limit("5 per hour")
 def setup():
@@ -227,7 +231,12 @@ def setup():
         return jsonify({"error": f"Password must be at least {MIN_PASSWORD_LENGTH} characters"}), 400
 
     password_hash = AuthService.hash_password(password)
-    db.create_auth_user(username, password_hash, role="admin")
+    # Requests run concurrently: re-check under the lock so two setups cannot both create an admin.
+    # shortcut: one process only (see app.py), a multi-process server needs a DB-level guard.
+    with _setup_lock:
+        if db.get_auth_user_count() > 0:
+            return jsonify({"error": "Setup already completed"}), 403
+        db.create_auth_user(username, password_hash, role="admin")
 
     # Immediately invalidate the setup-mode cache so the middleware starts
     # enforcing authentication on the very next request.

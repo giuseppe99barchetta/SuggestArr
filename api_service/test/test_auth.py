@@ -838,6 +838,35 @@ class TestAuthSetupEndpoint(_AuthBlueprintBase):
                                 json={"username": "admin", "password": "StrongPass1!"})
         self.assertEqual(resp.status_code, 201)
 
+    def test_concurrent_setups_create_one_admin(self):
+        """Two setup requests at once (requests now run in parallel) must not create two admins."""
+        import threading
+        from api_service.auth.auth_service import AuthService
+
+        real_hash = AuthService.hash_password
+        both_hashing = threading.Barrier(2)
+
+        def slow_hash(password):
+            both_hashing.wait(5)  # both requests are past the first count check
+            return real_hash(password)
+
+        statuses = []
+
+        def post(name):
+            client = self.app.test_client()
+            statuses.append(client.post('/api/auth/setup',
+                                        json={"username": name, "password": "StrongPass1!"}).status_code)
+
+        with patch.object(AuthService, 'hash_password', side_effect=slow_hash):
+            threads = [threading.Thread(target=post, args=(n,)) for n in ('admin1', 'admin2')]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+
+        self.assertEqual(sorted(statuses), [201, 403])
+        self.assertEqual(self.FakeDB().get_auth_user_count(), 1)
+
     def test_setup_blocked_after_first_user(self):
         self._create_user()
         resp = self.client.post('/api/auth/setup',
