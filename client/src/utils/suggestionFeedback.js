@@ -20,6 +20,18 @@ export const SEEN_OPTIONS = [
 ]
 
 /**
+ * One-click dismissal option for pending suggestions the user wants to watch
+ * on another streaming platform instead of downloading via Seer/Radarr/Sonarr.
+ */
+export const WATCHING_ELSEWHERE_OPTION = {
+  value: 'watching_elsewhere',
+  label: 'Watching on another platform',
+  icon: 'fas fa-external-link-alt',
+  feedback: 'watching_elsewhere',
+  reasonType: 'provider'
+}
+
+/**
  * The verdict a 1-10 star rating stands for.
  *
  * Used when "Seen it" is also written to Trakt: the user picks an exact rating for
@@ -74,7 +86,7 @@ export function saveSeenFeedback (http, suggestionId, option, item, trakt = null
   const year = released ? Number(released) : NaN
   const body = {
     feedback: option.feedback,
-    reason_type: 'content',
+    reason_type: option.reasonType || 'content',
     reason_text: option.label,
     title: item.title || null,
     year: Number.isFinite(year) ? year : null
@@ -87,6 +99,18 @@ export function saveSeenFeedback (http, suggestionId, option, item, trakt = null
 }
 
 /**
+ * Save "watching elsewhere" feedback for a pending suggestion without Trakt watch sync.
+ *
+ * @param {object} http Axios instance to send with.
+ * @param {number} suggestionId Pending suggestion id.
+ * @param {object} item The suggestion being dismissed.
+ * @returns {Promise} Resolves when the feedback is stored.
+ */
+export function saveWatchingElsewhereFeedback (http, suggestionId, item) {
+  return saveSeenFeedback(http, suggestionId, WATCHING_ELSEWHERE_OPTION, item)
+}
+
+/**
  * The answers to "Good pick?", shared by the Requests page and AI Search.
  * Values are the ones the server accepts for personal feedback.
  */
@@ -96,6 +120,7 @@ export const FEEDBACK_OPTIONS = [
   { value: 'interested', emoji: '😍', label: 'Interested' },
   { value: 'not_interested', emoji: '🙅', label: 'Not interested' },
   { value: 'already_seen', emoji: '👀', label: 'Already seen' },
+  { value: 'watching_elsewhere', emoji: '📺', label: 'Watching elsewhere' },
   { value: 'too_similar', emoji: '🫠', label: 'Too similar' },
   { value: 'save_for_later', emoji: '🔖', label: 'Save for later' }
 ]

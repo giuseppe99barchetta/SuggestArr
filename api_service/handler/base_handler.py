@@ -294,9 +294,9 @@ class BaseMediaHandler(ABC):
 
     # Fallbacks used when no repository is attached, so ranking keeps the behaviour it
     # had before the vocabulary moved onto the mixin.
-    _DEFAULT_POSITIVE_WEIGHTS = {'seen_liked': 2, 'interested': 2, 'save_for_later': 1}
+    _DEFAULT_POSITIVE_WEIGHTS = {'seen_liked': 2, 'interested': 2, 'watching_elsewhere': 1, 'save_for_later': 1}
     _DEFAULT_NEGATIVE_FEEDBACK = {'not_interested', 'already_seen', 'seen_liked',
-                                  'seen_disliked', 'too_similar'}
+                                  'seen_disliked', 'too_similar', 'watching_elsewhere'}
 
     def _positive_weights(self):
         """How strongly each rating promotes a candidate that survives suppression.

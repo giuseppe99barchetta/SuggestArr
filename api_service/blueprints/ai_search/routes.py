@@ -530,7 +530,8 @@ def ai_search_feedback_set():
         tmdb_id (int|str): TMDB id.
         media_type (str): 'movie' or 'tv'.
         feedback (str): any value the Requests page offers (interested, not_interested,
-            already_seen, seen_liked, seen_disliked, too_similar, save_for_later).
+            already_seen, seen_liked, seen_disliked, too_similar, save_for_later,
+            watching_elsewhere).
         reason_type (str, optional): genre, provider, content, title or other.
         title (str, optional)
         year (int, optional)

@@ -344,7 +344,7 @@ import { LIMIT_MESSAGE, MAX_PEOPLE, addSelected, applyMention, filterPeople, fin
 import { readStorage, writeStorage, removeStorage } from '@/utils/storage.js';
 
 // Answers that mean "not this one": the card leaves the results once they are chosen.
-const HIDING_FEEDBACK = ['not_interested', 'already_seen', 'seen_liked', 'seen_disliked', 'too_similar'];
+const HIDING_FEEDBACK = ['not_interested', 'already_seen', 'seen_liked', 'seen_disliked', 'too_similar', 'watching_elsewhere'];
 
 const MEDIA_TYPE_OPTIONS = [
   { value: 'movie', label: 'Movies', icon: 'fas fa-film' },
