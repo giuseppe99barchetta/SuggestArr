@@ -41,6 +41,10 @@ logger = LoggerManager.get_logger("LLMService")
 # Maximum number of unique history items to send to the LLM.
 MAX_HISTORY_ITEMS = 20
 
+# Taste-profile buckets the recommendation prompt presents as positive evidence; the
+# model may cite their titles as a recommendation's source_title.
+_POSITIVE_TASTE_KEYS = ("loved", "interested", "saved")
+
 # Titles the AI Search prompt lists as already handled, and the longest one line may be.
 MAX_EXCLUSION_ITEMS = 150
 MAX_EXCLUDED_TITLE_LENGTH = 120
@@ -732,6 +736,23 @@ def _normalize_title(title: str) -> str:
     return title.strip().lower()
 
 
+def _taste_profile_source_titles(taste_profile: Optional[Dict]) -> set:
+    """Normalized titles of the positive taste-profile entries shown in the prompt.
+
+    These are the ratings the prompt presents as evidence of what the user likes
+    (see ``_format_taste_profile``), so the model may legitimately name one of them
+    as a recommendation's ``source_title``.
+    """
+    titles = set()
+    for key in _POSITIVE_TASTE_KEYS:
+        for entry in (taste_profile or {}).get(key) or []:
+            title = (entry or {}).get("title")
+            if title:
+                titles.add(_normalize_title(str(title)))
+    titles.discard("")
+    return titles
+
+
 def _is_duplicate_of_history(rec_title: str, watched_titles: set) -> bool:
     """Check whether a recommendation title duplicates a watched title.
 
@@ -938,6 +959,11 @@ async def get_recommendations_from_history(
             for item in history_items
         }
         recommendation_budget = max_results * len(history_titles_lower)
+        # The prompt also shows the user's positive ratings as preference evidence, so
+        # the model may (reasonably) credit one of those as the inspiration. Accept them
+        # as sources too; the caller resolves any source title through TMDb. Negative
+        # ratings are not accepted: a recommendation "inspired by" a dislike is suspect.
+        accepted_source_titles = history_titles_lower | _taste_profile_source_titles(taste_profile)
 
         list_type = "movies" if item_type == "movie" else "TV shows"
         history_text = "\n".join(
@@ -1077,7 +1103,7 @@ async def get_recommendations_from_history(
 
             source_title = rec.source_title
             clean_source = _normalize_title(source_title or "")
-            if clean_source not in history_titles_lower:
+            if clean_source not in accepted_source_titles:
                 logger.warning("LLM returned an unknown or missing source_title: %s", source_title)
                 continue
             if source_counts.get(clean_source, 0) >= max_results:

@@ -532,6 +532,60 @@ class TestGetRecommendationsFromHistory(unittest.IsolatedAsyncioTestCase):
         self.assertIn("up to 2 similar movies for EACH watched title", prompt)
         self.assertIn("up to 4 recommendations in total", prompt)
 
+    async def test_accepts_taste_profile_title_as_source(self):
+        """A positive rating shown in the prompt is a valid source_title, with the same per-source cap."""
+        recs = [
+            {"title": "From history", "year": 2020, "source_title": "Film A", "rationale": "a"},
+            {"title": "Loved pick", "year": 2021, "source_title": "Loved Film (2019)", "rationale": "l"},
+            {"title": "Loved pick 2", "year": 2021, "source_title": "loved film", "rationale": "l"},
+            {"title": "Loved over cap", "year": 2021, "source_title": "Loved Film", "rationale": "l"},
+            {"title": "Wanted pick", "year": 2022, "source_title": "Wanted Show", "rationale": "w"},
+            {"title": "Saved pick", "year": 2023, "source_title": "Saved Film", "rationale": "s"},
+        ]
+        taste_profile = {
+            "loved": [{"title": "Loved Film", "year": 2019}],
+            "interested": [{"title": "Wanted Show", "year": 2018}],
+            "saved": [{"title": "Saved Film", "year": None}],
+            "disliked": [],
+            "uninterested": [],
+        }
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = AsyncMock(return_value=_mock_openai_response(_wrap_recs(recs)))
+        with patch("api_service.services.llm.llm_service.get_llm_client", return_value=mock_client), \
+             patch("api_service.services.llm.llm_service.ConfigService.get_runtime_config", return_value=_DEFAULT_CONFIG):
+            result = await get_recommendations_from_history(
+                [{"title": "Film A"}], max_results=2, taste_profile=taste_profile
+            )
+
+        self.assertEqual(
+            [rec["title"] for rec in result],
+            ["From history", "Loved pick", "Loved pick 2", "Wanted pick", "Saved pick"],
+        )
+        self.assertEqual(result[1]["source_title"], "Loved Film")
+
+    async def test_still_drops_unknown_and_negative_taste_sources(self):
+        """Titles that are neither watched nor positively rated are still rejected as sources."""
+        recs = [
+            {"title": "Good", "year": 2020, "source_title": "Film A", "rationale": "a"},
+            {"title": "Made up", "year": 2020, "source_title": "Never Mentioned", "rationale": "x"},
+            {"title": "From dislike", "year": 2020, "source_title": "Disliked Film", "rationale": "x"},
+            {"title": "From pass", "year": 2020, "source_title": "Passed Film", "rationale": "x"},
+        ]
+        taste_profile = {
+            "loved": [{"title": "Loved Film", "year": 2019}],
+            "disliked": [{"title": "Disliked Film", "year": 2015}],
+            "uninterested": [{"title": "Passed Film", "year": 2016}],
+        }
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = AsyncMock(return_value=_mock_openai_response(_wrap_recs(recs)))
+        with patch("api_service.services.llm.llm_service.get_llm_client", return_value=mock_client), \
+             patch("api_service.services.llm.llm_service.ConfigService.get_runtime_config", return_value=_DEFAULT_CONFIG):
+            result = await get_recommendations_from_history(
+                [{"title": "Film A"}], max_results=5, taste_profile=taste_profile
+            )
+
+        self.assertEqual([rec["title"] for rec in result], ["Good"])
+
     async def test_returns_empty_list_when_no_llm_client(self):
         with patch("api_service.services.llm.llm_service.get_llm_client", return_value=None):
             result = await get_recommendations_from_history([{"title": "Film A"}], max_results=3)
