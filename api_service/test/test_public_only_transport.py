@@ -2,7 +2,7 @@
 import asyncio
 from unittest.mock import patch
 
-import httpx
+import httpx2 as httpx
 import pytest
 
 from api_service.services.http.public_only_transport import PublicOnlyTransport

@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Type, TypeVar
 from urllib.parse import urlparse
 
 import aiohttp
-import httpx
+import httpx2 as httpx
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ValidationError
 

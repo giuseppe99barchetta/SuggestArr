@@ -1556,7 +1556,7 @@ def test_llm_connection():
     Returns success or a descriptive error message.
     """
     try:
-        import httpx
+        import httpx2 as httpx
         from openai import OpenAI
         from api_service.services.llm.llm_service import _LLM_TIMEOUT_SECONDS, _resolve_generation_settings
 
