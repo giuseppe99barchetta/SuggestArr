@@ -202,7 +202,7 @@ The engine works with **any OpenAI-compatible API**, so you can use a cloud prov
 3. Check **Use AI suggestion algorithm**.
 4. Save. The AI engine will be used automatically on the next automation run.
 
-> If the LLM is unavailable or returns no results, SuggestArr falls back to the standard TMDb-based recommendation algorithm transparently.
+> If the LLM is not configured, SuggestArr falls back to the standard TMDb-based recommendation algorithm. If a configured provider times out, is unreachable or returns no results, that user and media type get no AI suggestions in that run.
 
 ### Supported providers
 
@@ -222,7 +222,7 @@ The **Temperature** field defaults to `legacy`, preserving the existing values: 
 
 **Reasoning effort** is optional (`low`, `medium`, or `high`). By default it is sent only to direct OpenAI GPT-5 and o-series models, since other OpenAI-compatible endpoints may not support it. If your provider does (for example a self-hosted reasoning model behind an OpenAI-compatible gateway), turn on **Send to any provider** and SuggestArr sends it with every request to the shared provider. A provider that does not support the parameter may reject every request, so use **Test connection** after changing it: the test sends the temperature and reasoning effort the way a recommendation job does.
 
-**Recommendation job timeout** (default `120` seconds, from `30` to `600`) is the HTTP timeout of each AI request a recommendation job makes, whether the job runs on schedule, with **Run now** or as a dry run: a request fails when the provider stays silent that long. Raise it for slow local models. It is not a limit on the total time: a failed request is retried, and an answer that keeps arriving does not time out, so a job can wait longer overall. AI Search and **Test connection** keep 120 seconds, because they run while the page waits for the answer.
+**Recommendation job timeout** (default `120` seconds, from `30` to `600`) is the HTTP timeout of each AI request a recommendation job makes, whether the job runs on schedule, with **Run now** or as a dry run: a request fails when the provider stays silent that long. Raise it for slow local models. It is not a limit on the total time: a failed request is retried, and an answer that keeps arriving does not time out, so a job can wait longer overall. If a request still times out, or the provider is unreachable, after those retries, the job still finishes: that user and media type get no AI suggestions in that run, and the error is written to the log. AI Search and **Test connection** keep 120 seconds, because they run while the page waits for the answer.
 
 ### Taste context
 

@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 import aiohttp
 import httpx2 as httpx
-from openai import AsyncOpenAI
+from openai import APIConnectionError, AsyncOpenAI
 from pydantic import BaseModel, ValidationError
 
 from api_service.services.http.public_only_transport import PublicOnlyTransport
@@ -1133,6 +1133,15 @@ async def get_recommendations_from_history(
             logger.error(
                 "LLM recommendation request failed after retries — falling back to standard algorithm. %s",
                 exc,
+            )
+            return []
+        except APIConnectionError as exc:
+            # Also covers APITimeoutError. One slow or unreachable provider must not abort the whole job
+            # (gather_cancelling would cancel every other user and media type with it).
+            logger.error(
+                "LLM %s request failed (%s: %s) after the SDK retries; no AI suggestions for this run. "
+                "Check the provider is reachable, or raise the recommendation job timeout (now %ss).",
+                list_type, type(exc).__name__, exc, llm_job_timeout(config),
             )
             return []
 

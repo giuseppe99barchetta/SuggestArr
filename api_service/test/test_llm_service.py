@@ -718,6 +718,33 @@ class TestGetRecommendationsFromHistory(unittest.IsolatedAsyncioTestCase):
             result = await get_recommendations_from_history(history, max_results=5)
         self.assertEqual(result, [])
 
+    async def test_connection_and_timeout_errors_return_empty_list(self):
+        """A provider that times out or is unreachable must not fail the job."""
+        import httpx2
+        from openai import APIConnectionError, APITimeoutError
+        request = httpx2.Request("POST", "http://llm.local/v1/chat/completions")
+        history = [{"title": "Inception", "year": 2010}]
+        for error in (APITimeoutError(request=request), APIConnectionError(request=request)):
+            mock_client = MagicMock()
+            mock_client.chat.completions.create = AsyncMock(side_effect=error)
+            with patch("api_service.services.llm.llm_service.get_llm_client", return_value=mock_client), \
+                 patch("api_service.services.llm.llm_service.ConfigService.get_runtime_config", return_value=_DEFAULT_CONFIG):
+                result = await get_recommendations_from_history(history, max_results=5)
+            self.assertEqual(result, [], type(error).__name__)
+
+    async def test_other_provider_errors_still_propagate(self):
+        """Over-catching guard: a bad API key keeps failing the job loudly."""
+        import httpx2
+        from openai import AuthenticationError
+        response = httpx2.Response(401, request=httpx2.Request("POST", "http://llm.local/v1/x"))
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = AsyncMock(
+            side_effect=AuthenticationError("bad key", response=response, body=None))
+        with patch("api_service.services.llm.llm_service.get_llm_client", return_value=mock_client), \
+             patch("api_service.services.llm.llm_service.ConfigService.get_runtime_config", return_value=_DEFAULT_CONFIG):
+            with self.assertRaises(AuthenticationError):
+                await get_recommendations_from_history([{"title": "Inception", "year": 2010}], max_results=5)
+
     async def test_strips_markdown_code_fences(self):
         recs = [{"title": "Tenet", "year": 2020, "source_title": "Inception", "rationale": "ok"}]
         fenced = "```json\n" + _wrap_recs(recs) + "\n```"
