@@ -47,11 +47,16 @@ See the [Feature Guide](docs/FEATURES.md) for how each feature works.
 
 ## Screenshots
 
-| Home | Requests |
-| --- | --- |
-| ![Home dashboard with request stats, recap and suggestions awaiting approval](docs/assets/screenshots/home.png) | ![Requests sent to Seer, with posters and availability](docs/assets/screenshots/requests.png) |
-| **AI Search** | **Jobs** |
-| ![AI Search results for a plain-language request](docs/assets/screenshots/ai-search.png) | ![Scheduled jobs and their recent runs](docs/assets/screenshots/jobs.png) |
+<table>
+<tr>
+<td width="50%"><b>Home</b><br><img src="docs/assets/screenshots/home.png" alt="Home dashboard with request stats, recap and suggestions awaiting approval"></td>
+<td width="50%"><b>Requests</b><br><img src="docs/assets/screenshots/requests.png" alt="Requests sent to Seer, with posters and availability"></td>
+</tr>
+<tr>
+<td width="50%"><b>AI Search</b><br><img src="docs/assets/screenshots/ai-search.png" alt="AI Search results for a plain-language request"></td>
+<td width="50%"><b>Jobs</b><br><img src="docs/assets/screenshots/jobs.png" alt="Scheduled jobs and their recent runs"></td>
+</tr>
+</table>
 
 Users in these screenshots are fictional; titles, ratings and posters come from [TMDb](https://www.themoviedb.org/). This product uses the TMDB API but is not endorsed or certified by TMDB. Regenerate them with `cd client && TMDB_API_KEY=... npm run screenshots` (without a key, placeholder titles are used).
 
