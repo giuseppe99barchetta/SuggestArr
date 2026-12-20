@@ -306,8 +306,8 @@ def test_fresh_schema_already_has_the_per_user_key(db):
 class ScriptedCursor:
     """Returns canned rows for each SELECT/SHOW, in order, and records every statement."""
 
-    def __init__(self, results):
-        self.results, self.statements = list(results), []
+    def __init__(self, results, rowcount=0):
+        self.results, self.statements, self.rowcount = list(results), [], rowcount
 
     def execute(self, query, params=()):
         self.statements.append(" ".join(query.split()))
@@ -317,15 +317,18 @@ class ScriptedCursor:
         return self.rows
 
 
-def _migrate(db_type, results):
+def _migrate(db_type, results, rowcount=0):
     from unittest.mock import MagicMock
     from api_service.db.components.schema_manager import SchemaManager
 
-    cursor, conn = ScriptedCursor(results), MagicMock()
+    cursor, conn = ScriptedCursor(results, rowcount), MagicMock()
     conn.cursor.return_value = cursor
     database = MagicMock(db_type=db_type)
     database.get_connection.return_value.__enter__.return_value = conn
-    SchemaManager(database)._migrate_pending_user_key()
+    try:
+        SchemaManager(database)._migrate_pending_user_key()
+    finally:
+        _migrate.statements = cursor.statements
     return cursor.statements, conn
 
 
@@ -335,15 +338,17 @@ def _show_index(*keys):
             for seq, column in enumerate(columns, 1)]
 
 
-def _merge_select(identity):
+def _merge_select(same):
     from api_service.db.components.schema_manager import SchemaManager
-    return (f"SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY {identity} ORDER BY "
-            f"{SchemaManager._PENDING_KEEP_ORDER}) AS n FROM pending_requests) ranked WHERE n > 1")
+    rp, rq = SchemaManager._PENDING_KEEP_RANK.format("p"), SchemaManager._PENDING_KEEP_RANK.format("q")
+    return (f"SELECT p.id FROM pending_requests p WHERE EXISTS (SELECT 1 FROM pending_requests q WHERE {same} "
+            f"AND ({rq} < {rp} OR ({rq} = {rp} AND q.id < p.id)))")
 
 
-PG_MERGE = _merge_select("tmdb_id, media_type, user_key")
-# MySQL groups with the key's prefixes and the column collation, as the UNIQUE key will compare.
-MY_MERGE = _merge_select("LEFT(tmdb_id, 191), LEFT(media_type, 64), user_key")
+PG_MERGE = _merge_select("q.tmdb_id = p.tmdb_id AND q.media_type = p.media_type AND q.user_key = p.user_key")
+# MySQL compares with the key's prefixes and the column collation, as the UNIQUE key will.
+MY_MERGE = _merge_select("LEFT(q.tmdb_id, 191) = LEFT(p.tmdb_id, 191) AND LEFT(q.media_type, 64) = "
+                         "LEFT(p.media_type, 64) AND q.user_key = p.user_key")
 PG_OLD_KEY = [("pending_requests_tmdb_id_media_type_key", "tmdb_id"),
               ("pending_requests_tmdb_id_media_type_key", "media_type")]
 
@@ -381,14 +386,18 @@ def test_server_migration_statements(db_type, columns, keys, expected):  # AC19
     assert conn.commit.called == bool(expected)
 
 
+MY_BACKUP_COLUMNS = ("SELECT column_name FROM information_schema.columns WHERE table_name = %s "
+                     "AND table_schema = DATABASE()")
+
+
 def test_mysql_duplicates_are_backed_up_before_the_key_swap():
     statements, conn = _migrate("mysql", [[("id",), ("user_key",)], [], [(7,), (9,)],
-                                          [("id",), ("status",), ("backed_up_at",)]])
+                                          [("id",), ("status",)], []], rowcount=2)
     assert statements[2:] == [
         "UPDATE pending_requests SET user_key=COALESCE(user_id, '')", MY_MERGE,
+        MY_BACKUP_COLUMNS, MY_BACKUP_COLUMNS,
         "CREATE TABLE IF NOT EXISTS pending_requests_duplicates_backup AS SELECT pending_requests.*, "
         "CURRENT_TIMESTAMP AS backed_up_at FROM pending_requests WHERE 1 = 0",
-        "SHOW COLUMNS FROM pending_requests_duplicates_backup",
         "INSERT INTO pending_requests_duplicates_backup (id, status, backed_up_at) "
         "SELECT id, status, CURRENT_TIMESTAMP FROM pending_requests WHERE id IN (%s, %s)",
         "DELETE FROM pending_requests WHERE id IN (%s, %s)",
@@ -396,6 +405,19 @@ def test_mysql_duplicates_are_backed_up_before_the_key_swap():
     ]
     # Backfill, then backup + delete together, both committed before the (auto-committing) ALTER.
     assert conn.commit.call_count >= 3
+
+
+def test_nothing_is_deleted_when_the_backup_misses_rows():
+    from api_service.exceptions.database_exceptions import DatabaseError
+
+    with pytest.raises(DatabaseError, match="copied 1 of 2 duplicate rows"):
+        _migrate("mysql", [[("id",), ("user_key",)], [], [(7,), (9,)], [("id",), ("status",)], []], rowcount=1)
+    assert not [s for s in _migrate.statements if s.startswith(("DELETE", "ALTER"))]
+
+
+def test_no_window_functions_for_mysql_5_7():
+    _migrate("mysql", [[("id",), ("user_id",)], [], [(7,), (9,)], [("id",)], []], rowcount=2)
+    assert not [s for s in _migrate.statements if " OVER " in s.upper()]
 
 
 LEGACY_DUPLICATES = OLD_PENDING.replace("UNIQUE(tmdb_id, media_type)", "CHECK(1)").replace(
@@ -461,3 +483,50 @@ def test_a_failed_pending_migration_does_not_stop_startup(tmp_path, caplog):
     DatabaseManager._instance = None
     assert db._initialized and last_step.called  # the later migrations ran too
     assert "pending_requests was NOT migrated" in caplog.text and "boom" in caplog.text
+
+
+def _legacy_db(path, rows):
+    """A pre-#601 SQLite table without the per-title key, holding ``rows`` (tmdb_id, user_id, status)."""
+    conn = sqlite3.connect(path)
+    conn.executescript(OLD_PENDING.replace("UNIQUE(tmdb_id, media_type)", "CHECK(1)"))
+    conn.executemany("INSERT INTO pending_requests (tmdb_id, media_type, user_id, payload, status) "
+                     "VALUES (?, 'movie', ?, '{}', ?)", rows)
+    conn.commit()
+    conn.close()
+
+
+RANKED = ["submitted", "submitting", "queued", "awaiting_approval", "failed", "rejected", "already_requested"]
+
+
+@pytest.mark.parametrize(("better", "worse"), [(RANKED[i], RANKED[j]) for i in range(len(RANKED))
+                                               for j in range(i + 1, len(RANKED))])
+def test_the_most_advanced_duplicate_survives(tmp_path, better, worse):
+    """The worse row is older, so only the status ranking can keep the better one."""
+    path = tmp_path / "rank.db"
+    _legacy_db(path, [("50", "A", worse), ("50", "A", better)])
+    with patch.object(dm_mod, "DB_PATH", str(path)):
+        _open(path)
+    DatabaseManager._instance = None
+    conn = sqlite3.connect(path)
+    assert conn.execute("SELECT status FROM pending_requests WHERE tmdb_id='50'").fetchall() == [(better,)]
+    assert conn.execute("SELECT status FROM pending_requests_duplicates_backup").fetchall() == [(worse,)]
+    conn.close()
+
+
+def test_a_backup_table_with_other_columns_is_not_reused(tmp_path):
+    path = tmp_path / "old_backup.db"
+    _legacy_db(path, [("50", "A", "failed"), ("50", "A", "queued")])
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE pending_requests_duplicates_backup (id INTEGER, status TEXT, backed_up_at TEXT)")
+    conn.execute("INSERT INTO pending_requests_duplicates_backup VALUES (99, 'rejected', '2026-01-01')")
+    conn.commit()
+    conn.close()
+    with patch.object(dm_mod, "DB_PATH", str(path)):
+        _open(path)
+    DatabaseManager._instance = None
+    conn = sqlite3.connect(path)
+    assert conn.execute("SELECT * FROM pending_requests_duplicates_backup").fetchall() == [
+        (99, "rejected", "2026-01-01")]
+    assert conn.execute("SELECT id, tmdb_id, user_id, payload, status FROM pending_requests_duplicates_backup_2"
+                        ).fetchall() == [(5, "50", "A", "{}", "failed")]
+    conn.close()

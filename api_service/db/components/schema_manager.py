@@ -1,3 +1,4 @@
+import itertools
 import json
 import re
 
@@ -832,7 +833,7 @@ class SchemaManager:
                             cursor.execute("ALTER TABLE pending_requests ADD COLUMN user_key TEXT NOT NULL DEFAULT ''")
                         if not has_new:
                             cursor.execute("UPDATE pending_requests SET user_key=COALESCE(user_id, '')")
-                            self._merge_pending_duplicates(cursor, "tmdb_id, media_type, user_key")
+                            self._merge_pending_duplicates(cursor, ("{}.tmdb_id", "{}.media_type", "{}.user_key"))
                         for name in old:
                             cursor.execute(f'ALTER TABLE pending_requests DROP CONSTRAINT "{name}"')
                         if not has_new:
@@ -846,8 +847,8 @@ class SchemaManager:
                             cursor.execute("UPDATE pending_requests SET user_key=COALESCE(user_id, '')")
                             conn.commit()
                             # Same prefixes as the key, so rows equal for it are equal here too.
-                            self._merge_pending_duplicates(cursor,
-                                                           "LEFT(tmdb_id, 191), LEFT(media_type, 64), user_key")
+                            self._merge_pending_duplicates(
+                                cursor, ("LEFT({}.tmdb_id, 191)", "LEFT({}.media_type, 64)", "{}.user_key"))
                             conn.commit()
                         clauses = [f"DROP INDEX `{name}`" for name in old]
                         if not has_new:
@@ -862,39 +863,56 @@ class SchemaManager:
                                 db_type=self.db_type) from exc
 
     # Which row of a duplicate group survives: the one furthest along in delivery, then the oldest.
-    _PENDING_KEEP_ORDER = ("CASE status WHEN 'queued' THEN 0 WHEN 'submitting' THEN 0 WHEN 'submitted' THEN 0 "
-                           "WHEN 'awaiting_approval' THEN 1 WHEN 'failed' THEN 2 WHEN 'rejected' THEN 3 "
-                           "ELSE 4 END, id")
+    # ``{}`` is the table alias.
+    _PENDING_KEEP_RANK = ("CASE {}.status WHEN 'submitted' THEN 0 WHEN 'submitting' THEN 1 WHEN 'queued' THEN 2 "
+                          "WHEN 'awaiting_approval' THEN 3 WHEN 'failed' THEN 4 WHEN 'rejected' THEN 5 ELSE 6 END")
+    _PENDING_BACKUP = 'pending_requests_duplicates_backup'
 
     def _merge_pending_duplicates(self, cursor, identity):
         """
         Keep one ``pending_requests`` row per new-key identity so the per-user UNIQUE key can be added.
 
         Legacy tables without a per-title key hold several rows for one title and user. The database
-        groups them (``identity``: the key's columns), so MySQL's case and trailing-space rules of the
-        column collation apply exactly as they will for the key. The other rows of each group are copied
-        to ``pending_requests_duplicates_backup`` (same columns plus ``backed_up_at``) before being
-        deleted; the caller commits both together.
+        compares them (``identity``: the key's expressions, ``{}`` being the table alias), so MySQL's case
+        and trailing-space rules of the column collation apply exactly as they will for the key. A row is
+        dropped when another one of its group ranks higher (:attr:`_PENDING_KEEP_RANK`, then lower id);
+        plain EXISTS instead of a window function, which MySQL 5.7 lacks.
+
+        Dropped rows are copied to ``pending_requests_duplicates_backup`` (all columns plus ``backed_up_at``)
+        before being deleted; the caller commits both together. A backup table left with other columns is
+        not reused: the next free ``_2``, ``_3``... name is.
 
         Args:
             cursor: Cursor of the migration's connection.
-            identity: SQL list of the expressions the new UNIQUE key compares.
+            identity: Templates of the expressions the new UNIQUE key compares.
+
+        Raises:
+            RuntimeError: When the backup did not receive every row; nothing is deleted then.
         """
-        cursor.execute(f"SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY {identity} "
-                       f"ORDER BY {self._PENDING_KEEP_ORDER}) AS n FROM pending_requests) ranked WHERE n > 1")
+        same = ' AND '.join(f"{part.format('q')} = {part.format('p')}" for part in identity)
+        rank_p, rank_q = self._PENDING_KEEP_RANK.format('p'), self._PENDING_KEEP_RANK.format('q')
+        cursor.execute(f"SELECT p.id FROM pending_requests p WHERE EXISTS (SELECT 1 FROM pending_requests q "
+                       f"WHERE {same} AND ({rank_q} < {rank_p} OR ({rank_q} = {rank_p} AND q.id < p.id)))")
         ids = [row[0] for row in cursor.fetchall()]
         if not ids:
             return
-        cursor.execute("CREATE TABLE IF NOT EXISTS pending_requests_duplicates_backup AS SELECT pending_requests.*, "
-                       "CURRENT_TIMESTAMP AS backed_up_at FROM pending_requests WHERE 1 = 0")
-        names = ', '.join(sorted(self._column_names(cursor, 'pending_requests_duplicates_backup') - {'backed_up_at'}))
+        source = self._column_names(cursor, 'pending_requests')
+        for suffix in itertools.count(1):
+            backup = self._PENDING_BACKUP + (f'_{suffix}' if suffix > 1 else '')
+            existing = self._column_names(cursor, backup)
+            if not existing or existing >= source | {'backed_up_at'}:
+                break
+        cursor.execute(f"CREATE TABLE IF NOT EXISTS {backup} AS SELECT pending_requests.*, "
+                       f"CURRENT_TIMESTAMP AS backed_up_at FROM pending_requests WHERE 1 = 0")
+        names = ', '.join(sorted(source))
         marks = ', '.join(['?' if self.db_type == 'sqlite' else '%s'] * len(ids))
-        cursor.execute(f"INSERT INTO pending_requests_duplicates_backup ({names}, backed_up_at) "
+        cursor.execute(f"INSERT INTO {backup} ({names}, backed_up_at) "
                        f"SELECT {names}, CURRENT_TIMESTAMP FROM pending_requests WHERE id IN ({marks})", ids)
+        if cursor.rowcount != len(ids):
+            raise RuntimeError(f"copied {cursor.rowcount} of {len(ids)} duplicate rows to {backup}; nothing deleted")
         cursor.execute(f"DELETE FROM pending_requests WHERE id IN ({marks})", ids)
         self.logger.warning("pending_requests held %d duplicate suggestion row(s) for the same title and media user: "
-                            "kept one per title and user, moved the others to pending_requests_duplicates_backup",
-                            len(ids))
+                            "kept one per title and user, moved the others to %s", len(ids), backup)
 
     def _column_names(self, cursor, table):
         """Return the set of column names of ``table``."""
@@ -905,7 +923,8 @@ class SchemaManager:
             cursor.execute("SELECT column_name FROM information_schema.columns "
                            "WHERE table_name = %s AND table_schema = current_schema()", (table,))
             return {row[0] for row in cursor.fetchall()}
-        cursor.execute(f'SHOW COLUMNS FROM {table}')
+        cursor.execute("SELECT column_name FROM information_schema.columns "
+                       "WHERE table_name = %s AND table_schema = DATABASE()", (table,))
         return {row[0] for row in cursor.fetchall()}
 
     def _unique_keys(self, cursor, table):
@@ -961,7 +980,7 @@ class SchemaManager:
         names = ', '.join(f'"{column[1]}"' for column in columns)
 
         cursor.execute('BEGIN')
-        self._merge_pending_duplicates(cursor, "tmdb_id, media_type, COALESCE(user_id, '')")
+        self._merge_pending_duplicates(cursor, ("{}.tmdb_id", "{}.media_type", "COALESCE({}.user_id, '')"))
         cursor.execute("SELECT seq FROM sqlite_sequence WHERE name = 'pending_requests'")
         row = cursor.fetchone()
         sequence = row[0] if row else 0
