@@ -40,15 +40,10 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.13'
-      - run: pip install -r api_service/requirements.txt uvicorn
       - name: Start the database
         if: matrix.image
         run: |
           docker run -d --name db -p ${{ matrix.port }}:${{ matrix.port }} \
             -e POSTGRES_PASSWORD=sa -e MYSQL_ROOT_PASSWORD=sa -e MARIADB_ROOT_PASSWORD=sa ${{ matrix.image }}
-          for i in $(seq 60); do
-            python -c "import socket;socket.create_connection(('127.0.0.1',${{ matrix.port }}),1)" 2>/dev/null && sleep 5 && break
-            sleep 2
-          done
       - name: Upgrade from the latest release
         run: tools/upgrade_check.sh ${{ matrix.db }}
