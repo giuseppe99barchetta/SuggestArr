@@ -147,6 +147,15 @@
             </button>
             <button
               class="cursor-pointer rounded-ctl border px-[0.7rem] py-[0.4rem] text-[0.85rem] font-semibold transition"
+              :class="activeAiGuideTab === 'rapidmlx' ? 'border-brand bg-brand-soft text-ink' : 'border-edge-strong bg-panel-2 text-ink-3 hover:border-ink-4 hover:text-ink'"
+              role="tab"
+              :aria-selected="activeAiGuideTab === 'rapidmlx'"
+              @click="activeAiGuideTab = 'rapidmlx'"
+            >
+              Rapid-MLX
+            </button>
+            <button
+              class="cursor-pointer rounded-ctl border px-[0.7rem] py-[0.4rem] text-[0.85rem] font-semibold transition"
               :class="activeAiGuideTab === 'gemini' ? 'border-brand bg-brand-soft text-ink' : 'border-edge-strong bg-panel-2 text-ink-3 hover:border-ink-4 hover:text-ink'"
               role="tab"
               :aria-selected="activeAiGuideTab === 'gemini'"
@@ -212,6 +221,25 @@ LLM_MODEL=your-loaded-model</code></pre>
               <small class="mt-2 block text-[0.8rem] text-ink-3">
                 SuggestArr automatically falls back if a provider rejects
                 <code>response_format={"type":"json_object"}</code>, so LM Studio works without requiring a LiteLLM proxy.
+              </small>
+            </div>
+          </div>
+
+          <div role="tabpanel" v-else-if="activeAiGuideTab === 'rapidmlx'">
+            <div class="rounded-ctl border border-brand/40 bg-panel-2 px-4 py-3.5">
+              <div class="mb-2.5 flex items-center gap-2 text-[0.95rem] font-semibold text-ink [&_i]:text-brand-ink"><i aria-hidden="true" class="fas fa-laptop-code"></i> Rapid-MLX <span class="rounded-lg bg-brand-soft px-2 py-0.5 text-[0.7rem] font-semibold uppercase tracking-wider text-brand-ink">Local</span></div>
+              <ol class="mb-3 flex list-decimal flex-col gap-2.5 pl-[1.15rem] text-[0.9rem] leading-snug text-ink-2">
+                <li>On an Apple Silicon Mac, install Rapid-MLX (<code>pip install rapid-mlx</code>, Python 3.12+).</li>
+                <li>In its own terminal, start the server: <code>rapid-mlx serve qwen3.5-4b-4bit --port 8000</code>.</li>
+                <li>Use Base URL <code>http://localhost:8000/v1</code> when SuggestArr runs directly on the same Mac.</li>
+                <li>Use any dummy API key, for example <code>sk-local</code>.</li>
+              </ol>
+              <pre class="m-0 overflow-x-auto rounded-lg border border-edge bg-canvas p-3 text-[0.8rem] leading-[1.4] text-ink-2" aria-label="Rapid-MLX config example"><code>OPENAI_API_KEY=sk-local
+OPENAI_BASE_URL=http://localhost:8000/v1
+LLM_MODEL=qwen3.5-4b-4bit</code></pre>
+              <small class="mt-2 block text-[0.8rem] text-ink-3">
+                Rapid-MLX sends anonymous usage statistics by default; start it with
+                <code>rapid-mlx --no-telemetry serve qwen3.5-4b-4bit --port 8000</code> to turn them off.
               </small>
             </div>
           </div>
