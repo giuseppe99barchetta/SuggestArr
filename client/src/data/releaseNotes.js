@@ -35,9 +35,9 @@ export const WHATS_NEW = {
       icon: 'fa-users',
       tone: 'caution',
       heading: 'Suggestions tracked per user',
-      text: 'With request visibility on own or own_all, every user now gets their own suggestion, and the first approval closes the others as "Already requested".',
+      text: 'With "Users see their own" or "Everyone sees their own" under Who sees what, every user now gets their own suggestion, and the first approval closes the others as "Already requested".',
       points: [
-        'Nothing changes with visibility set to all.',
+        'Nothing changes with "Everyone sees everything".',
         'New job setting "Pending per user" caps suggestions awaiting approval; 0 is unlimited.',
         'The database migration cannot be reversed, so back up first.',
       ],
