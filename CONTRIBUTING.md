@@ -39,7 +39,7 @@ This command is advisory-first (warning-level rules) to avoid breaking existing 
 - [ ] No hardcoded styles introduced
 
 ## Building the Docker Image
-To build the Docker image for development, run the following commands:
+To build the Docker image, run:
 ```bash
-docker build . -f ./docker/Dockerfile --target dev --tag suggestarr:nightly
+docker build . -f ./docker/Dockerfile --tag suggestarr:nightly
 ```
