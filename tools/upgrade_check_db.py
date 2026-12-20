@@ -14,7 +14,9 @@ def conn(database=name):
         return sqlite3.connect(name)
     if t == "postgres":
         import psycopg2
-        return psycopg2.connect(dbname=database, **args)
+        c = psycopg2.connect(dbname=database, **args)
+        c.autocommit = True  # DROP/CREATE DATABASE cannot run in a transaction
+        return c
     import mysql.connector
     return mysql.connector.connect(database=database, autocommit=True, **args)
 
@@ -71,8 +73,8 @@ def reset():
             if os.path.exists(name + suffix):
                 os.remove(name + suffix)
     elif t == "postgres":
-        run("DROP SCHEMA public CASCADE")
-        run("CREATE SCHEMA public")
+        run(f'DROP DATABASE IF EXISTS "{name}"', database="postgres")  # the image only has "postgres"
+        run(f'CREATE DATABASE "{name}"', database="postgres")
     else:
         run(f"DROP DATABASE IF EXISTS `{name}`", database=None)
         run(f"CREATE DATABASE `{name}` CHARACTER SET utf8mb4", database=None)
