@@ -500,6 +500,7 @@ class SchemaManager:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     media_user_identity_id INTEGER NOT NULL,
                     access_token TEXT NOT NULL,
+                    floppy_url TEXT,
                     status TEXT NOT NULL DEFAULT 'connected',
                     last_synced_at TIMESTAMP,
                     last_error TEXT,
@@ -639,6 +640,7 @@ class SchemaManager:
         self._migrate_queue_outage()
         self._migrate_media_availability()
         self._migrate_watched_media()
+        self._migrate_floppy_links()
         self._migrate_suggestion_feedback()
         self._widen_mysql_overview_columns()
         self._widen_mysql_long_text_columns()
@@ -859,6 +861,26 @@ class SchemaManager:
                 cursor.execute('ALTER TABLE watched_media ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0')
             if 'watched_at' not in existing:
                 cursor.execute('ALTER TABLE watched_media ADD COLUMN watched_at TIMESTAMP NULL')
+            conn.commit()
+
+    def _migrate_floppy_links(self):
+        """Add ``floppy_account_links.floppy_url``: the server a token was verified for.
+
+        Rows without it are treated as needing a new link, so a token is never sent elsewhere.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            if self.db_type == 'sqlite':
+                cursor.execute('PRAGMA table_info(floppy_account_links)')
+                existing = {row[1] for row in cursor.fetchall()}
+            elif self.db_type == 'postgres':
+                cursor.execute("SELECT column_name FROM information_schema.columns WHERE table_name='floppy_account_links'")
+                existing = {row[0] for row in cursor.fetchall()}
+            else:
+                cursor.execute('SHOW COLUMNS FROM floppy_account_links')
+                existing = {row[0] for row in cursor.fetchall()}
+            if 'floppy_url' not in existing:
+                cursor.execute('ALTER TABLE floppy_account_links ADD COLUMN floppy_url VARCHAR(512) NULL')
             conn.commit()
 
     def _migrate_queue_outage(self):

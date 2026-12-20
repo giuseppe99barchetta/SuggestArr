@@ -63,17 +63,17 @@ ADMIN_PUT = "/api/floppy/media-users/jellyfin/jf-1"
 
 def test_valid_token_is_saved_and_never_echoed():
     link = {"connected": True, "status": "connected", "last_synced_at": None, "last_error": None,
-            "access_token": TOKEN}
+            "access_token": TOKEN, "floppy_url": "http://floppy.lan:8000"}
     db = make_db(link)
     resp = run(db, "put", ADMIN_PUT, json={"token": f" {TOKEN} "})
     assert resp.status_code == 200
-    db.upsert_floppy_account_link.assert_called_once_with(1, TOKEN)
+    db.upsert_floppy_account_link.assert_called_once_with(1, TOKEN, "http://floppy.lan:8000")
     assert TOKEN not in resp.get_data(as_text=True)
 
 
 def test_status_lists_never_contain_the_token():
     link = {"connected": True, "status": "connected", "last_synced_at": "t", "last_error": None,
-            "access_token": TOKEN}
+            "access_token": TOKEN, "floppy_url": "http://floppy.lan:8000"}
     for path in ("/api/floppy/media-users", "/api/floppy/me"):
         resp = run(make_db(link), "get", path)
         assert resp.status_code == 200 and TOKEN not in resp.get_data(as_text=True)
@@ -111,3 +111,19 @@ def test_unknown_media_user_is_404_and_delete_unlinks():
     assert run(db, "put", "/api/floppy/media-users/jellyfin/other", json={"token": TOKEN}).status_code == 404
     assert run(db, "delete", ADMIN_PUT).status_code == 200
     db.unlink_floppy_account.assert_called_once_with(1)
+
+
+def test_a_link_made_for_another_floppy_url_shows_as_needing_a_new_link():
+    link = {"connected": True, "status": "connected", "last_synced_at": "t", "last_error": None,
+            "access_token": TOKEN, "floppy_url": "http://old-floppy.lan:8000"}
+    body = run(make_db(link), "get", "/api/floppy/me").get_json()["floppy"]
+    assert body["connected"] is False and body["status"] == "needs_reauth"
+    assert "URL changed" in body["last_error"]
+
+
+def test_admin_link_targets_only_the_chosen_media_user():
+    env = {**ENV, "SELECTED_USERS": [{"id": "jf-1", "name": "alice"}, {"id": "jf-2", "name": "bob"}]}
+    db = make_db()
+    db.upsert_media_user_identity.side_effect = lambda provider, ext, name=None: {"id": {"jf-1": 1, "jf-2": 2}[ext]}
+    assert run(db, "put", "/api/floppy/media-users/jellyfin/jf-2", env=env, json={"token": TOKEN}).status_code == 200
+    db.upsert_floppy_account_link.assert_called_once_with(2, TOKEN, "http://floppy.lan:8000")

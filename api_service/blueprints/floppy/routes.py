@@ -14,6 +14,7 @@ from api_service.config.config import load_env_vars
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
 from api_service.services.floppy.floppy_client import FloppyAuthError, FloppyClient, FloppyError
+from api_service.services.floppy.media_user_augmentor import URL_CHANGED
 from api_service.utils.ssrf_guard import normalize_base_url
 
 logger = LoggerManager.get_logger("FloppyRoute")
@@ -47,12 +48,23 @@ def _my_profile(db: DatabaseManager) -> Optional[dict]:
     return None
 
 
+def _current_url() -> str:
+    """Normalized FLOPPY_URL, or '' when unset or invalid."""
+    try:
+        return normalize_base_url(str(load_env_vars().get("FLOPPY_URL") or "").strip())
+    except ValueError:
+        return ""
+
+
 def _status(db: DatabaseManager, identity_id: int) -> dict:
     """Token-safe link status: the stored token is never part of it."""
     link = db.get_floppy_account_link(identity_id)
     if not link:
         return {"connected": False}
-    return {k: link[k] for k in ("connected", "status", "last_synced_at", "last_error")}
+    status = {k: link[k] for k in ("connected", "status", "last_synced_at", "last_error")}
+    if link.get("floppy_url") != _current_url():
+        status.update(connected=False, status="needs_reauth", last_error=URL_CHANGED)
+    return status
 
 
 def _save(db: DatabaseManager, identity: dict):
@@ -61,20 +73,20 @@ def _save(db: DatabaseManager, identity: dict):
     token = raw.strip() if isinstance(raw, str) else ""
     if not token:
         return _error("A Floppy token is required", 400)
-    url = str(load_env_vars().get("FLOPPY_URL") or "").strip()
+    url = _current_url()
     if not url:
         return _error("Set the Floppy URL in Settings first", 409)
     try:
         async def verify():
-            async with FloppyClient(normalize_base_url(url), token) as client:
+            async with FloppyClient(url, token) as client:
                 await client.verify()
         async_to_sync(verify)()
     except FloppyAuthError:
         return _error("Token not valid or missing the watchlist:read scope", 400)
-    except (FloppyError, ValueError) as exc:
+    except FloppyError as exc:
         logger.warning("Floppy verification failed: %s", exc)
         return _error("Could not reach Floppy", 502)
-    db.upsert_floppy_account_link(identity["id"], token)
+    db.upsert_floppy_account_link(identity["id"], token, url)
     return jsonify({"floppy": _status(db, identity["id"]), "status": "success"}), 200
 
 

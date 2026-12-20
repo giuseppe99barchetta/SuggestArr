@@ -1,6 +1,6 @@
 """MediaUserFloppyAugmentor: seeds, exclusions and failure isolation."""
 import asyncio
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from api_service.services.floppy.floppy_client import FloppyAuthError, FloppyError
 from api_service.services.floppy.media_user_augmentor import MediaUserFloppyAugmentor
@@ -15,9 +15,13 @@ ROWS = {
 }
 
 
+CALLS = []
+
+
 def factory(error=None):
     class Fake:
         def __init__(self, url, token):
+            CALLS.append((url, token))
             self.token = token
 
         async def __aenter__(self):
@@ -36,7 +40,7 @@ def factory(error=None):
 def make(link=None, error=None, max_content=10):
     db = MagicMock()
     db.get_floppy_account_link.return_value = link if link is not None else {
-        "status": "connected", "access_token": "tok"}
+        "status": "connected", "access_token": "tok", "floppy_url": "http://f"}
     return MediaUserFloppyAugmentor("http://f", db=db, logger=MagicMock(), max_content=max_content,
                                     client_factory=factory(error)), db
 
@@ -85,3 +89,23 @@ def test_from_env():
     assert MediaUserFloppyAugmentor.from_env({}) is None
     assert MediaUserFloppyAugmentor.from_env({"FLOPPY_URL": "ftp://x"}) is None
     assert MediaUserFloppyAugmentor.from_env({"FLOPPY_URL": " http://floppy.lan:8000/ "}).base_url == "http://floppy.lan:8000"
+
+
+@patch("api_service.services.floppy.media_user_augmentor.DatabaseManager", MagicMock())
+def test_a_token_is_never_sent_to_a_floppy_url_other_than_the_one_it_was_linked_for():
+    """FLOPPY_URL moved from A to B (edit, import, or off then on): B must get no request."""
+    for saved in ("http://floppy-a", None):
+        CALLS.clear()
+        db = MagicMock()
+        db.get_floppy_account_link.return_value = {"status": "connected", "access_token": "tok-a", "floppy_url": saved}
+        aug = MediaUserFloppyAugmentor.from_env({"FLOPPY_URL": "http://floppy-b"})
+        aug.db, aug._client_factory = db, factory()
+        assert run(aug) is None
+        assert CALLS == []
+        assert db.mark_floppy_account_link.call_args.args[1] == "needs_reauth"
+    # Same server, different spelling: still the same normalized URL, so it is used.
+    CALLS.clear()
+    db.get_floppy_account_link.return_value = {"status": "connected", "access_token": "tok-b", "floppy_url": "http://floppy-b"}
+    aug = MediaUserFloppyAugmentor.from_env({"FLOPPY_URL": "HTTP://Floppy-B/"})
+    aug.db, aug._client_factory = db, factory()
+    assert run(aug) is not None and CALLS == [("http://floppy-b", "tok-b")]

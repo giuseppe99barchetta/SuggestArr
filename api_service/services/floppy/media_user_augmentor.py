@@ -14,6 +14,9 @@ from api_service.services.floppy.floppy_client import (
 from api_service.utils.ssrf_guard import normalize_base_url
 
 
+URL_CHANGED = "The Floppy URL changed since this token was linked: link it again"
+
+
 @dataclass
 class FloppyAugmentation:
     seed_items: list = field(default_factory=list)
@@ -44,6 +47,11 @@ class MediaUserFloppyAugmentor:
         link = self.db.get_floppy_account_link(media_user_identity_id)
         # needs_reauth: the token was already rejected, retrying would only repeat it.
         if not link or link["status"] == "needs_reauth" or not link["access_token"]:
+            return None
+        # A token is only ever sent to the server it was verified against (FLOPPY_URL may change).
+        if link.get("floppy_url") != self.base_url:
+            self.logger.warning("Floppy URL changed since media user %s linked; link again", media_user_identity_id)
+            self._mark(media_user_identity_id, "needs_reauth", URL_CHANGED)
             return None
         try:
             async with self._client_factory(self.base_url, link["access_token"]) as client:

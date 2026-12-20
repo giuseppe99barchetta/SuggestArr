@@ -125,7 +125,7 @@ export default {
       return user.floppy?.status === 'needs_reauth';
     },
     statusLabel(user) {
-      if (this.needsReauth(user)) return 'Token rejected by Floppy — replace it';
+      if (this.needsReauth(user)) return 'Needs a new token';
       return user.floppy?.connected ? 'Linked' : 'Not linked';
     },
     async load() {
