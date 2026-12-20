@@ -335,27 +335,129 @@ def _show_index(*keys):
             for seq, column in enumerate(columns, 1)]
 
 
+def _merge_select(identity):
+    from api_service.db.components.schema_manager import SchemaManager
+    return (f"SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY {identity} ORDER BY "
+            f"{SchemaManager._PENDING_KEEP_ORDER}) AS n FROM pending_requests) ranked WHERE n > 1")
+
+
+PG_MERGE = _merge_select("tmdb_id, media_type, user_key")
+# MySQL groups with the key's prefixes and the column collation, as the UNIQUE key will compare.
+MY_MERGE = _merge_select("LEFT(tmdb_id, 191), LEFT(media_type, 64), user_key")
+PG_OLD_KEY = [("pending_requests_tmdb_id_media_type_key", "tmdb_id"),
+              ("pending_requests_tmdb_id_media_type_key", "media_type")]
+
+
 @pytest.mark.parametrize(("db_type", "columns", "keys", "expected"), [
-    ("postgres", [("id",), ("user_id",)],
-     [("pending_requests_tmdb_id_media_type_key", "tmdb_id"), ("pending_requests_tmdb_id_media_type_key", "media_type")],
+    ("postgres", [("id",), ("user_id",)], PG_OLD_KEY,
      ["ALTER TABLE pending_requests ADD COLUMN user_key TEXT NOT NULL DEFAULT ''",
-      "UPDATE pending_requests SET user_key=COALESCE(user_id, '')",
+      "UPDATE pending_requests SET user_key=COALESCE(user_id, '')", PG_MERGE,
       'ALTER TABLE pending_requests DROP CONSTRAINT "pending_requests_tmdb_id_media_type_key"',
       "ALTER TABLE pending_requests ADD CONSTRAINT uniq_pending_identity UNIQUE (tmdb_id, media_type, user_key)"]),
     ("mysql", [("id",), ("user_id",)], _show_index(("uniq_pending_tmdb_media_type", ("tmdb_id", "media_type"))),
      ["ALTER TABLE pending_requests ADD COLUMN user_key VARCHAR(191) NOT NULL DEFAULT ''",
-      "UPDATE pending_requests SET user_key=COALESCE(user_id, '')",
+      "UPDATE pending_requests SET user_key=COALESCE(user_id, '')", MY_MERGE,
       "ALTER TABLE pending_requests DROP INDEX `uniq_pending_tmdb_media_type`, "
       "ADD UNIQUE KEY uniq_pending_identity (tmdb_id(191), media_type(64), user_key)"]),
+    # Legacy tables without any per-title key: user_key is still backfilled (it was not, so every
+    # row kept user_key '' and the new key failed on two users' rows of one title).
+    ("postgres", [("id",), ("user_id",)], [],
+     ["ALTER TABLE pending_requests ADD COLUMN user_key TEXT NOT NULL DEFAULT ''",
+      "UPDATE pending_requests SET user_key=COALESCE(user_id, '')", PG_MERGE,
+      "ALTER TABLE pending_requests ADD CONSTRAINT uniq_pending_identity UNIQUE (tmdb_id, media_type, user_key)"]),
+    ("mysql", [("id",), ("user_key",)], [],  # stopped before the backfill: user_key is all ''
+     ["UPDATE pending_requests SET user_key=COALESCE(user_id, '')", MY_MERGE,
+      "ALTER TABLE pending_requests ADD UNIQUE KEY uniq_pending_identity (tmdb_id(191), media_type(64), user_key)"]),
     # Stopped after the new key was added: only the old key is left to drop.
     ("mysql", [("id",), ("user_key",)], _show_index(("uniq_pending_tmdb_media_type", ("tmdb_id", "media_type")),
                                                     ("uniq_pending_identity", ("tmdb_id", "media_type", "user_key"))),
-     ["UPDATE pending_requests SET user_key=COALESCE(user_id, '')",
-      "ALTER TABLE pending_requests DROP INDEX `uniq_pending_tmdb_media_type`"]),
+     ["ALTER TABLE pending_requests DROP INDEX `uniq_pending_tmdb_media_type`"]),
     ("postgres", [("user_key",)], [("uniq_pending_identity", c) for c in ("tmdb_id", "media_type", "user_key")], []),
     ("mysql", [("user_key",)], _show_index(("uniq_pending_identity", ("tmdb_id", "media_type", "user_key"))), []),
 ])
 def test_server_migration_statements(db_type, columns, keys, expected):  # AC19
-    statements, conn = _migrate(db_type, [columns, keys])
+    statements, conn = _migrate(db_type, [columns, keys, []])
     assert statements[2:] == expected
     assert conn.commit.called == bool(expected)
+
+
+def test_mysql_duplicates_are_backed_up_before_the_key_swap():
+    statements, conn = _migrate("mysql", [[("id",), ("user_key",)], [], [(7,), (9,)],
+                                          [("id",), ("status",), ("backed_up_at",)]])
+    assert statements[2:] == [
+        "UPDATE pending_requests SET user_key=COALESCE(user_id, '')", MY_MERGE,
+        "CREATE TABLE IF NOT EXISTS pending_requests_duplicates_backup AS SELECT pending_requests.*, "
+        "CURRENT_TIMESTAMP AS backed_up_at FROM pending_requests WHERE 1 = 0",
+        "SHOW COLUMNS FROM pending_requests_duplicates_backup",
+        "INSERT INTO pending_requests_duplicates_backup (id, status, backed_up_at) "
+        "SELECT id, status, CURRENT_TIMESTAMP FROM pending_requests WHERE id IN (%s, %s)",
+        "DELETE FROM pending_requests WHERE id IN (%s, %s)",
+        "ALTER TABLE pending_requests ADD UNIQUE KEY uniq_pending_identity (tmdb_id(191), media_type(64), user_key)",
+    ]
+    # Backfill, then backup + delete together, both committed before the (auto-committing) ALTER.
+    assert conn.commit.call_count >= 3
+
+
+LEGACY_DUPLICATES = OLD_PENDING.replace("UNIQUE(tmdb_id, media_type)", "CHECK(1)").replace(
+    "('4', 'movie', 'B', '{}', 'queued', NULL);",
+    """('4', 'movie', 'B', '{}', 'queued', NULL),
+               ('73107', 'tv', NULL, '{}', 'rejected', NULL),
+               ('73107', 'tv', NULL, '{}', 'submitted', NULL),
+               ('73107', 'tv', NULL, '{}', 'failed', NULL),
+               ('5', 'movie', 'A', '{}', 'rejected', NULL),
+               ('5', 'movie', 'A', '{}', 'awaiting_approval', NULL),
+               ('5', 'movie', 'A', '{}', 'failed', NULL),
+               ('5', 'movie', 'B', '{}', 'rejected', NULL),
+               ('6', 'movie', 'A', '{}', 'failed', NULL),
+               ('6', 'movie', 'A', '{}', 'failed', NULL);""")
+
+
+@pytest.mark.parametrize("state", ["no_key", "column_not_backfilled", "column_backfilled"])
+def test_sqlite_migration_merges_legacy_duplicates(tmp_path, caplog, state):
+    """A legacy table without the per-title key, possibly left halfway, still migrates."""
+    path = tmp_path / "dupes.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(LEGACY_DUPLICATES)
+    if state != "no_key":
+        conn.execute("ALTER TABLE pending_requests ADD COLUMN user_key TEXT NOT NULL DEFAULT ''")
+    if state == "column_backfilled":
+        conn.execute("UPDATE pending_requests SET user_key=COALESCE(user_id, '')")
+    conn.commit()
+    conn.close()
+
+    with patch.object(dm_mod, "DB_PATH", str(path)):
+        _open(path)
+        conn = sqlite3.connect(path)
+        kept = conn.execute("SELECT id, status, user_key FROM pending_requests WHERE id > 4 ORDER BY id").fetchall()
+        backup = conn.execute("SELECT id, tmdb_id, status, backed_up_at IS NOT NULL "
+                              "FROM pending_requests_duplicates_backup ORDER BY id").fetchall()
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='pending_requests'").fetchone()[0]
+        conn.close()
+        # Delivery beats awaiting approval beats failed beats rejected; on a tie the oldest row stays.
+        assert kept == [(6, "submitted", ""), (9, "awaiting_approval", "A"), (11, "rejected", "B"),
+                        (12, "failed", "A")]
+        assert backup == [(5, "73107", "rejected", 1), (7, "73107", "failed", 1), (8, "5", "rejected", 1),
+                          (10, "5", "failed", 1), (13, "6", "failed", 1)]
+        assert "UNIQUE(tmdb_id, media_type, user_key)" in sql
+        assert "moved the others to pending_requests_duplicates_backup" in caplog.text
+
+        _open(path)  # second start: nothing left to do, the backup is not duplicated
+        conn = sqlite3.connect(path)
+        assert conn.execute("SELECT COUNT(*) FROM pending_requests_duplicates_backup").fetchone() == (5,)
+        conn.close()
+    DatabaseManager._instance = None
+
+
+def test_a_failed_pending_migration_does_not_stop_startup(tmp_path, caplog):
+    """The app, and the job scheduler that needs DatabaseManager, still start; the error is logged."""
+    from api_service.db.components.schema_manager import SchemaManager
+    from api_service.exceptions.database_exceptions import DatabaseError
+
+    failing = DatabaseError(error="pending_requests user key migration failed: boom", db_type="sqlite")
+    with patch.object(dm_mod, "DB_PATH", str(tmp_path / "f.db")), \
+            patch.object(SchemaManager, "_migrate_pending_user_key", side_effect=failing), \
+            patch.object(SchemaManager, "_create_submission_locks_table") as last_step:
+        db = _open(tmp_path / "f.db")
+    DatabaseManager._instance = None
+    assert db._initialized and last_step.called  # the later migrations ran too
+    assert "pending_requests was NOT migrated" in caplog.text and "boom" in caplog.text

@@ -640,7 +640,14 @@ class SchemaManager:
         self._migrate_execution_history()
         self._migrate_request_expiry()
         self._migrate_queue_outage()
-        self._migrate_pending_user_key()
+        try:
+            self._migrate_pending_user_key()
+        except DatabaseError as exc:
+            # The rest of the app and the job scheduler must not stop for this one table.
+            self.logger.error(
+                "pending_requests was NOT migrated to one suggestion per title and media user: %s. "
+                "SuggestArr keeps running, but saving or delivering suggestions may fail until this is "
+                "fixed; the migration is retried on every start.", exc)
         self._migrate_media_availability()
         self._migrate_watched_media()
         self._migrate_floppy_links()
@@ -797,11 +804,12 @@ class SchemaManager:
 
         Adds ``user_key`` (``COALESCE(user_id, '')``: a UNIQUE over a NULL user would never match)
         and swaps ``UNIQUE(tmdb_id, media_type)`` for ``UNIQUE(tmdb_id, media_type, user_key)``.
-        The backfill cannot collide: the old key held one row per title.
+        Legacy tables may have no per-title key at all and hold duplicate rows: those are merged by
+        :meth:`_merge_pending_duplicates` before the new key is added.
 
         Idempotent and safe to resume: each step checks the live schema. SQLite rebuilds the table
         in one transaction, PostgreSQL alters it in one, MySQL (whose DDL commits on its own)
-        backfills before the key swap, so a run stopped halfway backfills again next time.
+        backfills and merges before the key swap, so a run stopped halfway does both again next time.
 
         Raises:
             DatabaseError: When the migration fails (the transaction is rolled back).
@@ -822,8 +830,9 @@ class SchemaManager:
                     elif self.db_type == 'postgres':
                         if 'user_key' not in columns:
                             cursor.execute("ALTER TABLE pending_requests ADD COLUMN user_key TEXT NOT NULL DEFAULT ''")
-                        if old:
+                        if not has_new:
                             cursor.execute("UPDATE pending_requests SET user_key=COALESCE(user_id, '')")
+                            self._merge_pending_duplicates(cursor, "tmdb_id, media_type, user_key")
                         for name in old:
                             cursor.execute(f'ALTER TABLE pending_requests DROP CONSTRAINT "{name}"')
                         if not has_new:
@@ -833,8 +842,12 @@ class SchemaManager:
                         if 'user_key' not in columns:
                             cursor.execute("ALTER TABLE pending_requests ADD COLUMN user_key VARCHAR(191) "
                                            "NOT NULL DEFAULT ''")
-                        if old:
+                        if not has_new:
                             cursor.execute("UPDATE pending_requests SET user_key=COALESCE(user_id, '')")
+                            conn.commit()
+                            # Same prefixes as the key, so rows equal for it are equal here too.
+                            self._merge_pending_duplicates(cursor,
+                                                           "LEFT(tmdb_id, 191), LEFT(media_type, 64), user_key")
                             conn.commit()
                         clauses = [f"DROP INDEX `{name}`" for name in old]
                         if not has_new:
@@ -847,6 +860,41 @@ class SchemaManager:
         except Exception as exc:
             raise DatabaseError(error=f"pending_requests user key migration failed: {exc}",
                                 db_type=self.db_type) from exc
+
+    # Which row of a duplicate group survives: the one furthest along in delivery, then the oldest.
+    _PENDING_KEEP_ORDER = ("CASE status WHEN 'queued' THEN 0 WHEN 'submitting' THEN 0 WHEN 'submitted' THEN 0 "
+                           "WHEN 'awaiting_approval' THEN 1 WHEN 'failed' THEN 2 WHEN 'rejected' THEN 3 "
+                           "ELSE 4 END, id")
+
+    def _merge_pending_duplicates(self, cursor, identity):
+        """
+        Keep one ``pending_requests`` row per new-key identity so the per-user UNIQUE key can be added.
+
+        Legacy tables without a per-title key hold several rows for one title and user. The database
+        groups them (``identity``: the key's columns), so MySQL's case and trailing-space rules of the
+        column collation apply exactly as they will for the key. The other rows of each group are copied
+        to ``pending_requests_duplicates_backup`` (same columns plus ``backed_up_at``) before being
+        deleted; the caller commits both together.
+
+        Args:
+            cursor: Cursor of the migration's connection.
+            identity: SQL list of the expressions the new UNIQUE key compares.
+        """
+        cursor.execute(f"SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY {identity} "
+                       f"ORDER BY {self._PENDING_KEEP_ORDER}) AS n FROM pending_requests) ranked WHERE n > 1")
+        ids = [row[0] for row in cursor.fetchall()]
+        if not ids:
+            return
+        cursor.execute("CREATE TABLE IF NOT EXISTS pending_requests_duplicates_backup AS SELECT pending_requests.*, "
+                       "CURRENT_TIMESTAMP AS backed_up_at FROM pending_requests WHERE 1 = 0")
+        names = ', '.join(sorted(self._column_names(cursor, 'pending_requests_duplicates_backup') - {'backed_up_at'}))
+        marks = ', '.join(['?' if self.db_type == 'sqlite' else '%s'] * len(ids))
+        cursor.execute(f"INSERT INTO pending_requests_duplicates_backup ({names}, backed_up_at) "
+                       f"SELECT {names}, CURRENT_TIMESTAMP FROM pending_requests WHERE id IN ({marks})", ids)
+        cursor.execute(f"DELETE FROM pending_requests WHERE id IN ({marks})", ids)
+        self.logger.warning("pending_requests held %d duplicate suggestion row(s) for the same title and media user: "
+                            "kept one per title and user, moved the others to pending_requests_duplicates_backup",
+                            len(ids))
 
     def _column_names(self, cursor, table):
         """Return the set of column names of ``table``."""
@@ -913,6 +961,7 @@ class SchemaManager:
         names = ', '.join(f'"{column[1]}"' for column in columns)
 
         cursor.execute('BEGIN')
+        self._merge_pending_duplicates(cursor, "tmdb_id, media_type, COALESCE(user_id, '')")
         cursor.execute("SELECT seq FROM sqlite_sequence WHERE name = 'pending_requests'")
         row = cursor.fetchone()
         sequence = row[0] if row else 0
