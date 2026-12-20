@@ -238,11 +238,14 @@ def test_server_databases_lock_count_then_insert_in_one_transaction(db_type, cap
 
     assert queue.enqueue_request("1", "movie", "u", {}, status="awaiting_approval", job_id=4) is inserted
 
-    sql = [statement for statement, _ in cursor.statements]
+    lock = 1 if db_type == "postgres" else 2  # MySQL commits right after GET_LOCK to drop its snapshot
+    statements = cursor.statements[:1] + cursor.statements[lock:]
+    sql = [statement for statement, _ in statements]
     assert sql[0] == ("SELECT pg_advisory_xact_lock(hashtext(%s))" if db_type == "postgres"
                       else "SELECT GET_LOCK(%s, 30)")
+    assert [s for s, _ in cursor.statements[1:lock]] == ([] if db_type == "postgres" else ["COMMIT"])
     assert sql[1] == "SELECT max_pending_approvals_per_user FROM discover_jobs WHERE id=%s FOR UPDATE"
-    assert cursor.statements[1][1] == (4,)
+    assert statements[1][1] == (4,)
     if cap:
         assert sql[2].startswith("SELECT COUNT(*) FROM pending_requests")
     inserts = [statement for statement in sql if statement.startswith("INSERT")]

@@ -481,16 +481,17 @@ class RequestQueueMixin:
             select_params = [*ids, *owner_params]
             cursor.execute(f"SELECT tmdb_id,media_type FROM pending_requests WHERE id IN ({marks})", tuple(ids))
             self._lock_titles(cursor, cursor.fetchall())
+            # A current, locking read after the lock: only rows still awaiting now produce effects.
             cursor.execute(f"SELECT id,tmdb_id,media_type,job_id,execution_id FROM pending_requests "
-                           f"WHERE status='awaiting_approval' AND id IN ({marks}){owner_clause}",
+                           f"WHERE status='awaiting_approval' AND id IN ({marks}){owner_clause}{self._for_update()}",
                            tuple(select_params))
             eligible = cursor.fetchall()
             if approve:
-                # One delivery per title: a bulk approval may hold several users' rows of one title.
-                kept = {}
-                for row in sorted(eligible, key=lambda row: row[0]):
-                    kept.setdefault((row[1], row[2]), row)
-                eligible = list(kept.values())
+                selected = eligible
+                eligible = self._first_undelivered_per_title(cursor, eligible)
+                # A title already being delivered closes the selected rows instead of queueing a second one.
+                for tmdb_id, media_type in {(row[1], row[2]) for row in selected} - {(row[1], row[2]) for row in eligible}:
+                    self._close_title_siblings(cursor, tmdb_id, media_type, 0, decided_by)
             if fields_by_type:
                 ignored = self._write_profiles_to_payloads(cursor, ph, marks, owner_clause,
                                                            select_params, fields_by_type)
@@ -642,9 +643,7 @@ class RequestQueueMixin:
         Enqueues check the title's other rows and then insert; approvals close the other rows.
         Without a lock two of them could each miss the other's uncommitted row (#601).
 
-        :param cursor: Cursor of the transaction to lock; on SQLite one that has not written yet.
-            Changes made under the lock go through UPDATEs guarded by status, which read the
-            latest rows even under MySQL's REPEATABLE READ.
+        :param cursor: Cursor of a transaction that has not written yet.
         :param titles: ``(tmdb_id, media_type)`` pairs; ignored on SQLite, which locks the whole
             database for writing (``BEGIN IMMEDIATE``).
         :raises DatabaseError: When MySQL could not take a lock in time.
@@ -666,6 +665,10 @@ class RequestQueueMixin:
                 if cursor.fetchall()[0][0] != 1:
                     raise DatabaseError(f"Timed out locking suggestions of {media_type} {tmdb_id}",
                                         db_type=self.db_type)
+        if self.db_type != 'postgres':
+            # Nothing is written yet and GET_LOCK outlives a commit: drop the REPEATABLE READ snapshot
+            # an earlier read took, or reads under the lock miss (or, on MariaDB, reject) newer rows.
+            cursor.execute("COMMIT")
 
     def _title_taken_locked(self, cursor, tmdb_id, media_type, user_key, per_user):
         """Tell why a new suggestion of this title must not be queued, under :meth:`_lock_titles`.
@@ -688,6 +691,30 @@ class RequestQueueMixin:
             params += (user_key,)
         cursor.execute(query, params)
         return 'already in the pending queue' if cursor.fetchall() else None
+
+    def _for_update(self):
+        """Locking-read suffix: on MySQL also a current read, never the REPEATABLE READ snapshot."""
+        return '' if self.db_type == 'sqlite' else ' FOR UPDATE'
+
+    def _first_undelivered_per_title(self, cursor, rows):
+        """Keep the lowest-id row of each title that has no delivery yet, under :meth:`_lock_titles`.
+
+        :param rows: Tuples starting with ``(id, tmdb_id, media_type)``.
+        :return: At most one row per title; titles with a row queued, submitting, submitted or
+            failed are left out, so a title is never delivered twice.
+        """
+        ph = '?' if self.db_type == 'sqlite' else '%s'
+        kept = {}
+        for row in sorted(rows, key=lambda row: row[0]):
+            kept.setdefault((row[1], row[2]), row)
+        result = []
+        for (tmdb_id, media_type), row in kept.items():
+            cursor.execute(f"SELECT id FROM pending_requests WHERE tmdb_id={ph} AND media_type={ph} "
+                           f"AND status IN ('queued','submitting','submitted','failed'){self._for_update()}",
+                           (str(tmdb_id), media_type))
+            if not cursor.fetchall():
+                result.append(row)
+        return result
 
     def _close_title_siblings(self, cursor, tmdb_id, media_type, keep_id, decided_by,
                               status='already_requested', reason='Requested for another user'):
@@ -790,8 +817,15 @@ class RequestQueueMixin:
             cursor.execute(f"SELECT tmdb_id,media_type FROM pending_requests WHERE id IN ({marks})", tuple(ids))
             self._lock_titles(cursor, cursor.fetchall())
             cursor.execute(f"SELECT id,tmdb_id,media_type FROM pending_requests WHERE status='rejected' "
-                           f"AND id IN ({marks}){owner_clause}", tuple(params))
-            eligible = cursor.fetchall()
+                           f"AND id IN ({marks}){owner_clause}{self._for_update()}", tuple(params))
+            # At most one delivery per title: a title already queued, sent or failed stays rejected here.
+            eligible = self._first_undelivered_per_title(cursor, cursor.fetchall())
+            if not eligible:
+                conn.commit()
+                return 0
+            ids = [row[0] for row in eligible]
+            marks = ','.join([ph] * len(ids))
+            params = [*ids, *owner_params]
             # The title itself is requested again, so its alternative must not be delivered too.
             # Pending replacements are closed first (a concurrent generation can no longer claim
             # them); an alternative already queued is cancelled while it has not been sent. One

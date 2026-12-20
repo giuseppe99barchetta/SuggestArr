@@ -127,6 +127,61 @@ def test_request_again_closes_the_other_users_suggestions(db, mode):  # AC15
     assert _rows(db) == {"A": "queued", "B": "already_requested"}
 
 
+def test_request_again_never_queues_a_title_already_delivered(db, mode):
+    _enqueue(db, "1", "A")
+    db.decide_suggestions([_id(db, "A")], None, 1, False)
+    _enqueue(db, "1", "B")
+    db.decide_suggestions([_id(db, "B")], None, 1, True)
+    assert db.request_rejected([_id(db, "A")], None) == 0
+    assert _rows(db) == {"A": "rejected", "B": "queued"}
+
+
+def test_request_again_of_two_rejected_rows_of_one_title_queues_one(db, mode):
+    _enqueue(db, "1", "A")
+    _enqueue(db, "1", "B")
+    db.decide_suggestions([_id(db, "A"), _id(db, "B")], None, 1, False)
+    assert db.request_rejected([_id(db, "B"), _id(db, "A")], None) == 1
+    assert _rows(db) == {"A": "queued", "B": "rejected"}
+
+
+def test_approval_of_a_title_already_delivered_closes_the_row(db, mode):
+    _enqueue(db, "1", "A")
+    _enqueue(db, "1", "B")
+    with db.get_connection() as conn:  # e.g. left over from before the migration
+        conn.execute("UPDATE pending_requests SET status='failed' WHERE user_id='B'")
+        conn.commit()
+    assert db.decide_suggestions([_id(db, "A")], None, 5, True) == 0
+    assert _rows(db) == {"A": "already_requested", "B": "failed"}
+
+
+def test_concurrent_requests_again_of_one_title_queue_one(db, mode):
+    """Two users request their rejected rows again at once: only one delivery may result."""
+    _enqueue(db, "1", "A")
+    _enqueue(db, "1", "B")
+    db.decide_suggestions([_id(db, "A"), _id(db, "B")], None, 1, False)
+    barrier = threading.Barrier(2, timeout=1)
+    pick = db._first_undelivered_per_title
+
+    def pick_then_wait(*args):
+        result = pick(*args)
+        try:
+            barrier.wait()  # with the title lock the other caller never gets here in time
+        except threading.BrokenBarrierError:
+            pass
+        return result
+
+    results = []
+    with patch.object(db, "_first_undelivered_per_title", side_effect=pick_then_wait):
+        threads = [threading.Thread(target=lambda u=u: results.append(db.request_rejected([_id(db, u)], None)))
+                   for u in "AB"]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    assert sorted(results) == [0, 1]
+    assert sorted(_rows(db).values()) == ["queued", "rejected"]
+
+
 def test_visibility_all_keeps_one_row_per_title(db, mode):  # AC16
     mode["REQUEST_VISIBILITY"] = "all"
     assert _enqueue(db, "1", "A")
