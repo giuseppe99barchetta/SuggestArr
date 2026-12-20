@@ -113,8 +113,8 @@ When opening SuggestArr for the first time:
 5. Enter media server URL and token.
 6. Enter Seer URL and API key.
 7. Select users and libraries.
-8. Optional: add the Trakt Client ID in Services > Trakt. If your app has a Client Secret, you may keep it configured.
-9. Optional: add a Simkl Client ID in Services > Simkl.
+8. Optional: add the Trakt Client ID in Connections > Trakt. If your app has a Client Secret, you may keep it configured.
+9. Optional: add a Simkl Client ID in Connections > Simkl.
 10. Save configuration.
 11. Have each user link their media-server account from Profile.
 12. Optional: have each user link their Trakt account from Profile > Trakt Account, their Simkl account from Profile > Simkl Account, or both.
@@ -140,11 +140,11 @@ http://192.168.1.10:5055
 
 The main configuration areas are described below. More screenshots are in the [README](../README.md#screenshots).
 
-### Services
+### Connections
 
 Use this page to configure TMDb, optional OMDb, optional MDBList, your media server, Trakt and Simkl app credentials, and Seer.
 
-For Trakt and Simkl, Services stores only the shared app-level credentials. Individual accounts are linked by each user from their Profile page. Simkl needs only a Client ID, because its device flow has no client secret.
+For Trakt and Simkl, Connections stores only the shared app-level credentials. Individual accounts are linked by each user from their Profile page. Simkl needs only a Client ID, because its device flow has no client secret.
 
 ### Users and Profile
 
@@ -174,9 +174,13 @@ SQLite is the recommended default. PostgreSQL, MySQL, and MariaDB are available 
 
 Once a day (05:00) SuggestArr deletes what nothing reads any more: expired or revoked sign-in sessions, delivered or permanently failed webhook deliveries after 30 days, Cleanup audit-log rows after 90 days, and leftover delivery locks. Requests, suggestions and run history are kept.
 
-### Advanced
+### AI provider, Approvals, Webhooks, Cleanup and System
 
-Use this page for AI provider setup, logging, caching, API timeouts, reverse-proxy subpath, registration, authentication, and Cleanup Automation.
+- **AI provider**: AI provider setup.
+- **Approvals**: approval flow, request expiry and replacement, and who sees what.
+- **Webhooks**: notifications and signed events.
+- **Cleanup**: Cleanup Automation.
+- **System**: logging, caching, API timeouts, reverse-proxy subpath, authentication, and configuration backups.
 
 ## Best Configuration
 
@@ -184,7 +188,7 @@ Use this page for AI provider setup, logging, caching, API timeouts, reverse-pro
 
 Recommended defaults:
 
-- Log level `INFO` (Settings > Advanced > Log level) for normal use.
+- Log level `INFO` (System > Debug & appearance > Log level) for normal use.
 - Keep authentication enabled.
 - Keep SQLite for small and normal home installs.
 - Use PostgreSQL only if you expect many users, many jobs, or want central database backups.
@@ -300,7 +304,7 @@ AI features are optional. They work with OpenAI-compatible APIs.
 
 Enable:
 
-1. Go to Settings > Advanced.
+1. Go to AI provider.
 2. Configure AI provider.
 3. Enable the AI suggestion algorithm if you want automated AI recommendations.
 
@@ -363,13 +367,13 @@ Trakt support is optional. It adds extra watch-history context to recommendation
 
 SuggestArr stores:
 
-- App-level Trakt Client ID in Services, plus an optional Client Secret for older apps.
+- App-level Trakt Client ID in Connections, plus an optional Client Secret for older apps.
 - Per-media-user Trakt OAuth tokens in the database.
 - The linked Trakt username and status.
 
 SuggestArr does not expose Trakt access tokens in API responses or frontend lists.
 
-Configuration export (Dashboard **Export**) can include Trakt link metadata and source settings by default. OAuth tokens are redacted unless you choose a full backup. See [UI Export and Import](#ui-export-and-import).
+Configuration export (System → Configuration management → **Export**) can include Trakt link metadata and source settings by default. OAuth tokens are redacted unless you choose a full backup. See [UI Export and Import](#ui-export-and-import).
 
 ### Create a Trakt OAuth app
 
@@ -380,7 +384,7 @@ Configuration export (Dashboard **Export**) can include Trakt link metadata and 
    - **Redirect URIs**: `urn:ietf:wg:oauth:2.0:oob` (one per line).
    - **Allowed origins**: leave empty.
 3. Click **Create app**, then copy the Client ID from the app page. New Trakt apps created after the PKCE change do not receive a Client Secret; older apps can continue using theirs.
-4. In SuggestArr, open Services > Trakt.
+4. In SuggestArr, open Connections > Trakt.
 5. Paste the Client ID and, if your app has one, the optional Client Secret.
 6. Save.
 
@@ -392,7 +396,7 @@ SuggestArr sends `urn:ietf:wg:oauth:2.0:oob` as the redirect URI when refreshing
 
 Trakt links attach to a media-server profile. Before linking Trakt:
 
-1. Make sure a media server is configured in Services.
+1. Make sure a media server is configured in Connections.
 2. Select the correct media-server users during setup, or assign them from Users.
 3. Each user opens Profile and links their Plex, Jellyfin, or Emby account.
 
@@ -426,7 +430,7 @@ If no items appear:
 
 - Confirm the Trakt account has watched history.
 - Confirm the media-server account is linked.
-- Confirm the Trakt Client ID is saved in Services. A Client Secret is optional for new Trakt apps.
+- Confirm the Trakt Client ID is saved in Connections. A Client Secret is optional for new Trakt apps.
 - Check Logs for Trakt API errors.
 
 ### Use Trakt in jobs
@@ -441,7 +445,7 @@ If no linked Trakt accounts exist, job filters will warn that Trakt is not usabl
 
 ### Send "Seen it" to Trakt
 
-Enable **Send "Seen it" to Trakt** in Services > Trakt (`TRAKT_SYNC_SEEN_FEEDBACK`, default `false`) to copy a user's "Seen it" answers to their own linked Trakt account.
+Enable **Send "Seen it" to Trakt** in Connections > Trakt (`TRAKT_SYNC_SEEN_FEEDBACK`, default `false`) to copy a user's "Seen it" answers to their own linked Trakt account.
 
 When the option is on and the user has linked Trakt, the eye button on a pending suggestion opens a rating dialog instead of the three icons:
 
@@ -499,7 +503,7 @@ Simkl support is optional and works like Trakt: it adds each user's own watch hi
 
 SuggestArr stores:
 
-- An app-level Simkl AUTH V2 Client ID in Services. There is no client secret — the device flow does not use one.
+- An app-level Simkl AUTH V2 Client ID in Connections. There is no client secret — the device flow does not use one.
 - Per-media-user Simkl access and refresh tokens in the database.
 - The linked Simkl username and status.
 - A local cache of the account's watch history (see [Why Simkl history is cached](#why-simkl-history-is-cached)).
@@ -511,7 +515,7 @@ SuggestArr does not expose Simkl access tokens in API responses or frontend list
 1. Open <https://simkl.com/settings/developer/>.
 2. Create a new **AUTH V2** application and choose **TV, devices & command line** as the client type.
 3. Copy the Client ID.
-4. In SuggestArr, open Services > Simkl.
+4. In SuggestArr, open Connections > Simkl.
 5. Paste the Client ID.
 6. Save.
 
@@ -545,7 +549,7 @@ If no items appear after the first sync:
 
 - Confirm the Simkl account has watch history.
 - Confirm the media-server account is linked.
-- Confirm the Simkl Client ID is saved in Services.
+- Confirm the Simkl Client ID is saved in Connections.
 - Check Logs for Simkl API errors.
 
 ### Use Simkl in jobs
@@ -594,7 +598,7 @@ With **Radarr & Sonarr** delivery, step 7 deletes the title and its files straig
 Open:
 
 ```text
-Advanced > Cleanup Automation
+Cleanup
 ```
 
 Available settings:
@@ -804,7 +808,7 @@ own role; only the password step is gone.
 > host), set its address or sign-in through the proxy will fail; password
 > sign-in keeps working.
 
-All of these can be set in **Settings → Advanced → Access & routing** by
+All of these can be set in **System → Access & routing** by
 choosing *Sign In Through Reverse Proxy (SSO)*; the environment variables
 below still work and take precedence.
 
@@ -938,14 +942,14 @@ SuggestArr has two backup methods:
 
 ### UI Export and Import
 
-In the footer of the web interface, admins can use:
+In **System → Configuration management**, admins can use:
 
 - `Export`: downloads a configuration snapshot as a JSON file.
 - `Import`: restores a configuration snapshot from a previously exported JSON file.
 
 Use this when you want to start a new SuggestArr instance and restore the same configuration without manually entering every value again.
 
-The Dashboard uses `GET /api/config/export` and `POST /api/config/import`. This is the **canonical** backup path and restores integrations, settings, and per-user Trakt and Simkl data.
+The UI uses `GET /api/config/export` and `POST /api/config/import`. This is the **canonical** backup path and restores integrations, settings, and per-user Trakt and Simkl data.
 
 #### What is included
 
@@ -994,14 +998,14 @@ After importing a safe export, links may still show as connected in metadata, bu
 #### Recommended flow
 
 1. Open the old SuggestArr instance.
-2. Click `Export` in the footer.
+2. Click `Export` in System → Configuration management.
 3. For disaster recovery, enable **Include all secrets (full backup)**. For troubleshooting or sharing config structure, leave it unchecked.
 4. Save the downloaded JSON file somewhere safe.
 5. Start the new SuggestArr instance.
 6. Complete initial admin setup if required.
-7. Click `Import` in the footer.
+7. Click `Import` in System → Configuration management.
 8. Select the exported JSON file.
-9. Review services, database, jobs, and advanced settings.
+9. Review Connections, Database, Jobs, and System settings.
 10. Re-link Trakt and Simkl accounts if you imported a safe export without tokens.
 11. Save or restart the container if needed.
 
@@ -1082,10 +1086,10 @@ Check:
 
 ### Optional SearXNG web context
 
-Set **SearXNG Base URL** in Advanced Settings to the base address of a self-hosted SearXNG instance (for example `http://searxng:8080`). SuggestArr calls its `/search?format=json` endpoint and provides at most three results as untrusted context to AI Search and AI recommendations. Leave it blank to keep the existing offline/LLM-only behavior. A failed or slow SearXNG request is ignored after five seconds.
+Set **SearXNG Base URL** in AI provider to the base address of a self-hosted SearXNG instance (for example `http://searxng:8080`). SuggestArr calls its `/search?format=json` endpoint and provides at most three results as untrusted context to AI Search and AI recommendations. Leave it blank to keep the existing offline/LLM-only behavior. A failed or slow SearXNG request is ignored after five seconds.
 
 ### Need more logs
 
-Temporarily set **Log level** to `DEBUG` in Settings > Advanced (saved as `LOG_LEVEL` in `config.yaml`). The `LOG_LEVEL` container variable is not applied to the application logger, because the saved setting, which defaults to `INFO`, takes precedence.
+Temporarily set **Log level** to `DEBUG` in System > Debug & appearance (saved as `LOG_LEVEL` in `config.yaml`). The `LOG_LEVEL` container variable is not applied to the application logger, because the saved setting, which defaults to `INFO`, takes precedence.
 
 Reproduce the issue, then return to `INFO`.

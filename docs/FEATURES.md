@@ -13,7 +13,7 @@ Detailed behaviour of SuggestArr features. For setup, see the [Installation Guid
 ## Request approval workflow
 
 New jobs follow the global **Approve requests before sending them to Seer** setting,
-disabled by default under **Advanced**. Each job can inherit that setting or override
+disabled by default under **Approvals → Approval flow**. Each job can inherit that setting or override
 it to always approve or always send automatically. Held results appear on the
 Requests page, where the job owner or an administrator can send them to Seer,
 reject them, or blacklist them globally. **Approve all** and **Reject all** act on
@@ -126,7 +126,7 @@ SuggestArr can enrich recommendations with each user's own Trakt watch history. 
 ### How to enable
 
 1. Create a Trakt app at <https://developer.trakt.tv/apps/new> (sign in with GitHub): set any **App name**, enter `urn:ietf:wg:oauth:2.0:oob` in **Redirect URIs**, leave **Allowed origins** empty, then click **Create app**.
-2. In SuggestArr, go to **Services -> Trakt**.
+2. In SuggestArr, go to **Connections -> Trakt**.
 3. Enter the Trakt **Client ID**, then save. New Trakt apps no longer receive a Client Secret; existing apps may keep their secret configured.
 4. Each user goes to **Profile -> Trakt Account** and clicks **Link Trakt**.
 5. Enter the Trakt device code shown by SuggestArr at the Trakt activation URL.
@@ -180,7 +180,7 @@ Limits:
 
 ### Cleanup Automation
 
-Cleanup Automation is available under **Advanced -> Cleanup Automation**.
+Cleanup Automation is available under **Cleanup**.
 
 It looks at requests created by SuggestArr, waits for the configured grace period, checks whether the item is favorited in Plex, Jellyfin, or Emby, and then:
 
@@ -206,8 +206,8 @@ The engine works with **any OpenAI-compatible API**, so you can use a cloud prov
 
 ### How to enable
 
-1. Open the web interface and go to **Settings → Advanced**.
-2. Fill in the **AI Provider Configuration** fields (click the **ⓘ** button next to the section title for an in-app guide).
+1. Open the web interface and go to **AI provider**.
+2. Fill in the **AI provider** fields (click the **ⓘ** button next to the section title for an in-app guide).
 3. Check **Use AI suggestion algorithm**.
 4. Save. The AI engine will be used automatically on the next automation run.
 
@@ -290,13 +290,13 @@ By default, AI Search and its viewing-history starters use only your **verified*
 
 AI Search requires an LLM to be configured (same setup as AI-Powered Recommendations):
 
-1. Open the web interface → **Settings → Advanced**.
-2. Fill in the **AI Provider Configuration** fields (API key, base URL, model).
+1. Open the web interface → **AI provider**.
+2. Fill in the **AI provider** fields (API key, base URL, model).
 3. Save. The **AI Search** tab will become active in the dashboard.
 
 #### Shared and personal AI providers
 
-The provider set up in **Settings → Advanced** is shared: every account's AI Search and every scheduled job uses it.
+The provider set up in **AI provider** is shared: every account's AI Search and every scheduled job uses it.
 
 An administrator can also let an account use its own provider (**Users → Edit → AI settings**). That account then sees **My AI provider** on its profile page, where it enters an API key, an optional address (for a local provider such as Ollama), an optional model and, optionally, its own **Reasoning effort** (or the shared one) with **My provider accepts reasoning effort** to send it to a provider that is not OpenAI. The administrator's **Send to any provider** switch never applies to a personal provider. Its own AI Search then uses that provider; without one, or if the permission is removed, it goes back to the shared provider. The administrator's key is never sent to an address a person chose. A personal address must be a public one; a local model on the LAN goes in the shared provider. Administrators do not see **My AI provider**, since they already manage the shared one. A search that includes other people (a group search) always uses the shared provider, so their history and taste never reach a provider they did not agree to. Scheduled jobs always use the shared provider, and personal keys are not part of config exports.
 
