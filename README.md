@@ -4,14 +4,28 @@
 
 ![SuggestArr: recommendations from what you watch, sent to Seer](docs/assets/suggestarr-hero.png)
 
-![Build Status](https://img.shields.io/github/actions/workflow/status/giuseppe99barchetta/suggestarr/docker_hub_build.yml?branch=main&label=Build&logo=github)
-![Platform Support](https://img.shields.io/badge/platforms-linux%2Famd64%20|%20linux%2Farm64-blue?logo=linux)
-![Docker Pulls](https://img.shields.io/docker/pulls/ciuse99/suggestarr?label=Docker%20Pulls&logo=docker)
-[![Buy Me a Coffee](https://img.shields.io/badge/Donate-Buy%20Me%20a%20Coffee-orange?logo=buy-me-a-coffee)](https://buymeacoffee.com/suggestarr)
-[![](https://dcbadge.limes.pink/api/server/https://discord.com/invite/JXwFd3PnXY?style=flat)](https://discord.com/invite/JXwFd3PnXY)
+[![CI](https://img.shields.io/github/actions/workflow/status/giuseppe99barchetta/SuggestArr/ci.yml?branch=main&label=CI&logo=github&style=flat)](https://github.com/giuseppe99barchetta/SuggestArr/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/giuseppe99barchetta/SuggestArr?style=flat)](https://github.com/giuseppe99barchetta/SuggestArr/releases)
+[![Stars](https://img.shields.io/github/stars/giuseppe99barchetta/SuggestArr?style=flat)](https://github.com/giuseppe99barchetta/SuggestArr/stargazers)
+[![License: MIT](https://img.shields.io/github/license/giuseppe99barchetta/SuggestArr?style=flat)](LICENSE.md)
+[![Last commit](https://img.shields.io/github/last-commit/giuseppe99barchetta/SuggestArr?style=flat)](https://github.com/giuseppe99barchetta/SuggestArr/commits)
+[![Docker Pulls](https://img.shields.io/docker/pulls/ciuse99/suggestarr?label=Docker%20Pulls&logo=docker&style=flat)](https://hub.docker.com/r/ciuse99/suggestarr)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white&style=flat)](https://discord.gg/JXwFd3PnXY)
+
+**Recommendations from what you watch on Jellyfin, Plex or Emby, requested automatically through Seer, Radarr or Sonarr.**
+
+[Docs](https://giuseppe99barchetta.github.io/SuggestArr/) · [Installation](docs/INSTALLATION.md) · [Features](docs/FEATURES.md) · [Discord](https://discord.gg/JXwFd3PnXY) · [Releases](https://github.com/giuseppe99barchetta/SuggestArr/releases)
 </div>
 
 SuggestArr automates media recommendations and download requests based on what you watch on **Jellyfin**, **Plex** or **Emby**. It takes recently watched content, finds similar titles through TMDb (or an AI model), and requests them through **Seer** or straight to **Radarr** and **Sonarr**.
+
+## Why SuggestArr
+
+- **Starts from what you watch**: recommendations come from your Jellyfin, Plex or Emby history (plus optional Trakt, Simkl and Floppy).
+- **Multi-user, with approval**: per-user suggestions, and optional approval before anything is requested.
+- **TMDb or AI**: similar titles from TMDb, or from any OpenAI-compatible LLM, including a local one such as Ollama.
+- **Self-hosted**: runs in your Docker, with SQLite, PostgreSQL or MySQL.
+- **No extra data sharing**: it talks only to your own services, TMDb and the LLM you choose.
 
 ## Features
 

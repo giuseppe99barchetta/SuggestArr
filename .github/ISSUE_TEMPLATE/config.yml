@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and help
+    url: https://github.com/giuseppe99barchetta/SuggestArr/discussions/categories/q-a
+    about: Ask a question or get help with setup in Discussions (Q&A).
+  - name: Discord community
+    url: https://discord.gg/JXwFd3PnXY
+    about: Chat with other users and the maintainer.
+  - name: Report a security vulnerability
+    url: https://github.com/giuseppe99barchetta/SuggestArr/security/advisories/new
+    about: Report vulnerabilities privately (Security > Report a vulnerability). See SECURITY.md. Do not open a public issue.
