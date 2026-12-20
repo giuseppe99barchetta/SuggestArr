@@ -1,0 +1,85 @@
+name: Bug report
+description: Report something that is not working as expected
+title: "[BUG] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. For questions or setup help, please use [Discussions](https://github.com/giuseppe99barchetta/SuggestArr/discussions/categories/q-a) or Discord instead.
+  - type: input
+    id: version
+    attributes:
+      label: SuggestArr version
+      description: Version or image tag (shown in the web interface, or e.g. `v3.8.0`, `latest`, `nightly`).
+      placeholder: v3.8.0
+    validations:
+      required: true
+  - type: dropdown
+    id: media_server
+    attributes:
+      label: Media server
+      options:
+        - Plex
+        - Jellyfin
+        - Emby
+        - Not applicable
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - SQLite
+        - PostgreSQL
+        - MySQL
+    validations:
+      required: true
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Installation method
+      options:
+        - Docker Compose
+        - Docker run
+        - TrueNAS SCALE
+        - Unraid
+        - From source
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Click on '...'
+        3. See error
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Relevant log lines (set `LOG_LEVEL=debug` if needed).
+        **Remove API keys, tokens, passwords and private URLs before pasting.**
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and found no similar report.
+          required: true
+        - label: I removed secrets (API keys, tokens, passwords) from everything I pasted.
+          required: true
