@@ -402,6 +402,10 @@ class RecommendationAutomation:
         # Read the handler's resolved flag: use_llm=None falls back to ENABLE_ADVANCED_ALGORITHM.
         if self.media_handler.use_llm and job_filters.get('rotate_history') is True:
             self.media_handler.rotate_history = True
+            # The server client must hand over a wider history than max_content for the rotation to draw from.
+            for attr in ('plex_client', 'jellyfin_client'):
+                if hasattr(self.media_handler, attr):
+                    getattr(self.media_handler, attr).rotate_history = True
             if self.media_handler.trakt_augmentor is not None:
                 self.media_handler.trakt_augmentor.source.all_ratings = True
             self.logger.info("AI history rotation on: watched titles are drawn from the whole history.")

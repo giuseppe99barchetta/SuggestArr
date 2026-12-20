@@ -138,4 +138,5 @@ async def test_job_turns_rotation_on_only_for_ai_jobs(monkeypatch, filters, rota
     with patch('api_service.handler.base_handler.is_llm_configured', return_value=True):
         automation = await RecommendationAutomation.create(job_id=1, dry_run=True)
     assert automation.media_handler.rotate_history is rotating
+    assert getattr(automation.media_handler.jellyfin_client, "rotate_history", False) is rotating
     assert augmentor.source.all_ratings is rotating

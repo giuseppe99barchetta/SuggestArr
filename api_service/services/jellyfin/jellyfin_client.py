@@ -22,6 +22,21 @@ class JellyfinClient(BaseHTTPClient):
     and media provider IDs.
     """
 
+    # AI history rotation samples seeds from a wider pool than max_content (the handler trims it).
+    rotate_history = False
+    ROTATION_POOL_FACTOR = 5
+    ROTATION_POOL_MIN = 100
+    ROTATION_POOL_MAX = 200
+
+    @property
+    def keep_limit(self):
+        """Titles kept per request: ``max_content``, or a wider history pool when rotating."""
+        limit = int(self.max_content_fetch)
+        if not self.rotate_history:
+            return limit
+        pool = min(max(limit * self.ROTATION_POOL_FACTOR, self.ROTATION_POOL_MIN), self.ROTATION_POOL_MAX)
+        return max(limit, pool)
+
     def __init__(self, api_url, token, max_content=10, library_ids=None):
         """
         Initializes the JellyfinClient with the provided API URL and token.
@@ -235,7 +250,7 @@ class JellyfinClient(BaseHTTPClient):
             # *unique* series even when the user recently binge-watched a few shows
             # (each episode would otherwise consume one Limit slot, leaving very
             # few unique series after dedup if the Limit equals max_content_fetch).
-            api_fetch_limit = max(self.max_content_fetch * 5, 100)
+            api_fetch_limit = max(self.max_content_fetch * 5, 100, self.keep_limit)
             params = {
                 "SortBy": "DatePlayed",
                 "SortOrder": "Descending",
@@ -312,7 +327,7 @@ class JellyfinClient(BaseHTTPClient):
             filtered_items = []
             try:
                 for item in items:
-                    if len(filtered_items) >= self.max_content_fetch:
+                    if len(filtered_items) >= self.keep_limit:
                         break
                     if item['Type'] == 'Episode':
                         series_title = item['SeriesName']
@@ -339,7 +354,7 @@ class JellyfinClient(BaseHTTPClient):
         :return: List of items, or None if the fallback also fails.
         """
         url = f"{self.api_url}/Users/{user_id}/Items"
-        api_fetch_limit = max(self.max_content_fetch * 5, 100)
+        api_fetch_limit = max(self.max_content_fetch * 5, 100, self.keep_limit)
         params = {
             "IsPlayed": "true",
             "Recursive": "true",
