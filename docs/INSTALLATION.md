@@ -43,7 +43,6 @@ services:
       - ./config_files:/app/config/config_files
     environment:
       - SUGGESTARR_PORT=5000
-      - LOG_LEVEL=INFO
       - TZ=Europe/Rome
 ```
 
@@ -185,7 +184,7 @@ Use this page for AI provider setup, logging, caching, API timeouts, reverse-pro
 
 Recommended defaults:
 
-- `LOG_LEVEL=INFO` for normal use.
+- Log level `INFO` (Settings > Advanced > Log level) for normal use.
 - Keep authentication enabled.
 - Keep SQLite for small and normal home installs.
 - Use PostgreSQL only if you expect many users, many jobs, or want central database backups.
@@ -327,7 +326,6 @@ services:
       - ./config_files:/app/config/config_files
     environment:
       - SUGGESTARR_PORT=5000
-      - LOG_LEVEL=INFO
       - TZ=Europe/Rome
 
   ollama:
@@ -1088,11 +1086,6 @@ Set **SearXNG Base URL** in Advanced Settings to the base address of a self-host
 
 ### Need more logs
 
-Temporarily set:
+Temporarily set **Log level** to `DEBUG` in Settings > Advanced (saved as `LOG_LEVEL` in `config.yaml`). The `LOG_LEVEL` container variable is not applied to the application logger, because the saved setting, which defaults to `INFO`, takes precedence.
 
-```yaml
-environment:
-  - LOG_LEVEL=DEBUG
-```
-
-Restart, reproduce issue, then return to `INFO`.
+Reproduce the issue, then return to `INFO`.
