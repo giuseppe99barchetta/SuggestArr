@@ -234,6 +234,10 @@
         <div class="flex min-w-0 flex-col gap-3 rounded-ctl border border-edge bg-panel-2 p-4">
           <SimklMediaUsers mode="self" :simkl-configured="isSimklAppConfigured" />
         </div>
+
+        <div class="flex min-w-0 flex-col gap-3 rounded-ctl border border-edge bg-panel-2 p-4">
+          <FloppyMediaUsers mode="self" :floppy-configured="isFloppyConfigured" />
+        </div>
       </div>
     </SectionCard>
 
@@ -271,6 +275,7 @@ import SectionCard from '@/components/ui/SectionCard.vue';
 import ToggleTrack from '@/components/common/ToggleTrack.vue';
 import TraktMediaUsers from './TraktMediaUsers.vue';
 import SimklMediaUsers from './SimklMediaUsers.vue';
+import FloppyMediaUsers from './FloppyMediaUsers.vue';
 import ApiKeysPanel from './ApiKeysPanel.vue';
 import UserAiProvider from './UserAiProvider.vue';
 import UserAvatar from '@/components/ui/UserAvatar.vue';
@@ -289,7 +294,7 @@ export default {
   name: 'UserProfile',
   emits: ['profile-updated'],
 
-  components: { PageHeader, SectionCard, ToggleTrack, TraktMediaUsers, SimklMediaUsers, ApiKeysPanel, UserAiProvider, RecapPreferences, UserAvatar },
+  components: { PageHeader, SectionCard, ToggleTrack, TraktMediaUsers, SimklMediaUsers, FloppyMediaUsers, ApiKeysPanel, UserAiProvider, RecapPreferences, UserAvatar },
 
   // The dashboard shell passes props this page does not declare.
   inheritAttrs: false,
@@ -449,6 +454,10 @@ export default {
 
     isTraktAppConfigured() {
       return !!this.config?.TRAKT_CLIENT_ID || this.configStatus?.trakt_app_configured === true;
+    },
+
+    isFloppyConfigured() {
+      return !!this.config?.FLOPPY_URL || this.configStatus?.floppy_configured === true;
     },
 
     isSimklAppConfigured() {

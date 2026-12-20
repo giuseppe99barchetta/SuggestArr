@@ -153,6 +153,7 @@ export default {
       const origins = {
         trakt_history: { name: 'Trakt', icon: 'icon-trakt' },
         simkl_history: { name: 'Simkl', icon: 'icon-simkl' },
+        floppy_history: { name: 'Floppy', icon: 'fas fa-floppy-disk' },
       };
       return origins[item.source?.source_origin] || null;
     },

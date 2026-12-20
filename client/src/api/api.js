@@ -342,3 +342,18 @@ export const getRequestExpiryLog = (limit = 100) => axios.get('/api/automation/r
 export const runRequestReplacements = () => axios.post('/api/automation/requests/replacements/run');
 export const getRequestReplacementLog = () => axios.get('/api/automation/requests/replacements/log');
 export const runSeasonFollowup = () => axios.post('/api/automation/season-followup/run');
+
+// Floppy: a per-user app token (verified server-side, never returned by the API).
+export const listFloppyMediaUsers = () => axios.get('/api/floppy/media-users');
+
+export const getMyFloppyStatus = () => axios.get('/api/floppy/me');
+
+export const saveMediaUserFloppyToken = (provider, externalUserId, token) =>
+    axios.put(`/api/floppy/media-users/${provider}/${encodeURIComponent(externalUserId)}`, { token });
+
+export const saveMyFloppyToken = (token) => axios.put('/api/floppy/me', { token });
+
+export const unlinkMediaUserFloppy = (provider, externalUserId) =>
+    axios.delete(`/api/floppy/media-users/${provider}/${encodeURIComponent(externalUserId)}`);
+
+export const unlinkMyFloppy = () => axios.delete('/api/floppy/me');
