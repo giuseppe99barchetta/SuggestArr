@@ -68,7 +68,7 @@ class BaseMediaHandler(ABC):
                  seer_discovered_ids=None, dry_run=False, max_total_requests=None,
                  trakt_augmentor=None, max_content=10, feedback_repository=None,
                  feedback_owner_id=None, feedback_media_service=None,
-                 watched_history_repository=None, simkl_augmentor=None):
+                 watched_history_repository=None, simkl_augmentor=None, floppy_augmentor=None):
         """
         Initialize base media handler.
         
@@ -92,6 +92,7 @@ class BaseMediaHandler(ABC):
              simkl_augmentor: Optional MediaUserSimklAugmentor, the Simkl
                  equivalent of ``trakt_augmentor``. Both may be active at once;
                  overlapping titles collapse during seed merging.
+             floppy_augmentor: Optional MediaUserFloppyAugmentor, same contract.
         """
         self.seer_client = seer_client
         self.tmdb_client = tmdb_client
@@ -127,6 +128,7 @@ class BaseMediaHandler(ABC):
         self._feedback_signal_cache = {}
         self._feedback_owner_cache = {}
         self.simkl_augmentor = simkl_augmentor
+        self.floppy_augmentor = floppy_augmentor
         # Free-text taste description from the recommendation job; only the LLM path reads it.
         self.llm_context = None
 
@@ -253,6 +255,12 @@ class BaseMediaHandler(ABC):
         """Fetch a media user's Simkl watch history additively."""
         return await self._augment_user_provider(
             media_user_identity_id, "simkl_augmentor", "simkl_history", "Simkl",
+        )
+
+    async def _augment_user_floppy(self, media_user_identity_id):
+        """Fetch a media user's Floppy watch history additively."""
+        return await self._augment_user_provider(
+            media_user_identity_id, "floppy_augmentor", "floppy_history", "Floppy",
         )
 
     def _merge_seeds(self, seeds):

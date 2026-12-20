@@ -249,6 +249,7 @@ def get_default_values():
         'TRAKT_EXPIRES_AT': lambda: None,
         'TRAKT_SYNC_SEEN_FEEDBACK': lambda: False,
         'SIMKL_CLIENT_ID': lambda: '',
+        'FLOPPY_URL': lambda: '',
         'CACHE_TTL': lambda: 24,
         'MAX_CACHE_SIZE': lambda: 100,
         'API_TIMEOUT': lambda: 30,
@@ -473,7 +474,7 @@ def save_env_vars(config_data):
     from api_service.utils.ssrf_guard import normalize_base_url
     config_data = dict(config_data)
     for key in ('PLEX_API_URL', 'JELLYFIN_API_URL', 'SEER_API_URL', 'JELLYFIN_EXTERNAL_URL', 'SEER_EXTERNAL_URL',
-                'RADARR_API_URL', 'SONARR_API_URL'):
+                'RADARR_API_URL', 'SONARR_API_URL', 'FLOPPY_URL'):
         if config_data.get(key):
             config_data[key] = normalize_base_url(config_data[key])
     logger.debug("Saving environment variables to config.yaml")
@@ -541,7 +542,7 @@ def get_config_sections():
                     'SEER_SESSION_TOKEN', 'SEER_ANIME_PROFILE_CONFIG', 'SEER_REQUEST_DELAY',
                     'TRAKT_CLIENT_ID', 'TRAKT_CLIENT_SECRET', 'TRAKT_ACCESS_TOKEN',
                     'TRAKT_REFRESH_TOKEN', 'TRAKT_EXPIRES_AT', 'TRAKT_SYNC_SEEN_FEEDBACK',
-                    'SIMKL_CLIENT_ID', 'RADARR_API_URL', 'RADARR_TOKEN', 'SONARR_API_URL', 'SONARR_TOKEN',
+                    'SIMKL_CLIENT_ID', 'FLOPPY_URL', 'RADARR_API_URL', 'RADARR_TOKEN', 'SONARR_API_URL', 'SONARR_TOKEN',
                     'REQUEST_BACKEND', 'ARR_PROFILE_CONFIG', 'ARR_TAG_BY_USER',
                     'SELECTED_USERS'],
         'database': ['DB_TYPE', 'DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME',

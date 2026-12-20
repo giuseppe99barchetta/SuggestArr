@@ -14,6 +14,7 @@ from api_service.handler.jellyfin_handler import JellyfinHandler
 from api_service.handler.plex_handler import PlexHandler
 from api_service.services.trakt.media_user_augmentor import MediaUserTraktAugmentor
 from api_service.services.simkl.media_user_augmentor import MediaUserSimklAugmentor
+from api_service.services.floppy.media_user_augmentor import MediaUserFloppyAugmentor
 from api_service.services.filter_normalization import normalize_filters
 from api_service.utils.request_scope import scan_user_ids
 from api_service.services.jellyfin.jellyfin_client import JellyfinClient
@@ -506,6 +507,7 @@ class RecommendationAutomation:
                 use_as_seed=simkl_use_as_seed,
                 use_as_exclusion=simkl_use_as_exclusion,
             ),
+            floppy_augmentor=MediaUserFloppyAugmentor.from_env(self.env_vars, max_content),
             max_content=max_content,
             feedback_repository=self.db_manager,
             feedback_owner_id=self.job_data.get('owner_id'),
@@ -567,6 +569,7 @@ class RecommendationAutomation:
                 use_as_seed=simkl_use_as_seed,
                 use_as_exclusion=simkl_use_as_exclusion,
             ),
+            floppy_augmentor=MediaUserFloppyAugmentor.from_env(self.env_vars, max_content),
             selected_users=selected_users,
             max_content=max_content,
             feedback_repository=self.db_manager,

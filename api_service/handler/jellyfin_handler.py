@@ -6,7 +6,7 @@ from api_service.db.database_manager import DatabaseManager
 from api_service.utils.asyncio_loop import gather_cancelling
 
 class JellyfinHandler(BaseMediaHandler):
-    def __init__(self, jellyfin_client:JellyfinClient, seer_client, tmdb_client, logger, max_similar_movie, max_similar_tv, selected_users, library_anime_map=None, use_llm=None, request_delay=0, honor_seer_discovery=False, seer_discovered_ids=None, dry_run=False, max_total_requests=None, trakt_augmentor=None, max_content=10, feedback_repository=None, feedback_owner_id=None, feedback_media_service=None, watched_history_repository=None, simkl_augmentor=None):
+    def __init__(self, jellyfin_client:JellyfinClient, seer_client, tmdb_client, logger, max_similar_movie, max_similar_tv, selected_users, library_anime_map=None, use_llm=None, request_delay=0, honor_seer_discovery=False, seer_discovered_ids=None, dry_run=False, max_total_requests=None, trakt_augmentor=None, max_content=10, feedback_repository=None, feedback_owner_id=None, feedback_media_service=None, watched_history_repository=None, simkl_augmentor=None, floppy_augmentor=None):
         """
         Initialize JellyfinHandler with clients and parameters.
         :param jellyfin_client: Jellyfin API client
@@ -43,6 +43,7 @@ class JellyfinHandler(BaseMediaHandler):
             feedback_media_service=feedback_media_service,
             watched_history_repository=watched_history_repository,
             simkl_augmentor=simkl_augmentor,
+            floppy_augmentor=floppy_augmentor,
         )
         self.jellyfin_client = jellyfin_client
         self.selected_users = selected_users
@@ -160,10 +161,10 @@ class JellyfinHandler(BaseMediaHandler):
     async def _collect_trakt_seeds_for_user(self, user):
         """Fetch watch-tracker seeds for a user, without processing.
 
-        Covers both Trakt and Simkl; a user linked to both contributes from
+        Covers Trakt, Simkl and Floppy; a user linked to both contributes from
         each, and any title they share collapses during the seed merge.
         """
-        if not (self.trakt_augmentor or self.simkl_augmentor or self.watched_history_repository):
+        if not (self.trakt_augmentor or self.simkl_augmentor or self.floppy_augmentor or self.watched_history_repository):
             return []
         external_id = str(user.get('id'))
         identity = DatabaseManager().upsert_media_user_identity(
@@ -173,6 +174,7 @@ class JellyfinHandler(BaseMediaHandler):
         seeds = await self._augment_user_trakt(identity["id"])
         seeds.extend(self._augment_user_managed_history(identity['id']))
         seeds += await self._augment_user_simkl(identity["id"])
+        seeds += await self._augment_user_floppy(identity["id"])
         for s in seeds:
             s.setdefault('date', s.get('watched_at', 0))
         return seeds

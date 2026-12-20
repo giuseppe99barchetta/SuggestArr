@@ -62,6 +62,7 @@ SHORT_ON_PURPOSE = {
     'requests.tmdb_source_id', 'requests.source_origin',
     'requests.requested_by', 'requests.user_id', 'simkl_account_links.simkl_user_id',
     'simkl_account_links.simkl_username', 'simkl_account_links.token_source', 'simkl_account_links.status',
+    'floppy_account_links.status',
     'simkl_account_links.pending_device_code', 'simkl_account_links.pending_code_verifier', 'simkl_watched_cache.title',
     'suggestion_feedback.title', 'trakt_account_links.trakt_user_id', 'trakt_account_links.trakt_username',
     'trakt_account_links.token_source', 'trakt_account_links.status', 'trakt_sources.source_type',

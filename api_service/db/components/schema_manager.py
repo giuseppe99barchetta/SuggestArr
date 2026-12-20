@@ -18,6 +18,7 @@ MYSQL_LONG_TEXT_COLUMNS = {
     'pending_requests': ('payload', 'last_error'),
     'requests': ('rationale',),
     'simkl_account_links': ('activities_json', 'last_error'),
+    'floppy_account_links': ('access_token', 'last_error'),
     'trakt_account_links': ('last_error',),
     'suggestion_feedback': ('reason_text',),
     'simkl_oauth_tokens': ('access_token', 'refresh_token'),
@@ -492,6 +493,20 @@ class SchemaManager:
                     FOREIGN KEY (user_id) REFERENCES auth_users(id) ON DELETE CASCADE,
                     FOREIGN KEY (media_user_identity_id) REFERENCES media_user_identities(id) ON DELETE CASCADE,
                     UNIQUE (user_id, media_user_identity_id, tmdb_id, media_type)
+                )
+            """,
+            'floppy_account_links': """
+                CREATE TABLE IF NOT EXISTS floppy_account_links (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    media_user_identity_id INTEGER NOT NULL,
+                    access_token TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'connected',
+                    last_synced_at TIMESTAMP,
+                    last_error TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (media_user_identity_id) REFERENCES media_user_identities(id) ON DELETE CASCADE,
+                    UNIQUE (media_user_identity_id)
                 )
             """,
             'simkl_account_links': """

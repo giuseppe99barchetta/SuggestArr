@@ -42,9 +42,10 @@ from api_service.db.components.season_followup_mixin import SeasonFollowupMixin
 
 
 from api_service.db.components.simkl_mixin import SimklMixin
+from api_service.db.components.floppy_mixin import FloppyMixin
 
 
-class DatabaseManager(IntegrationMixin, RequestMixin, MetadataMixin, RequestQueueMixin, RequestExpiryMixin, RequestReplacementMixin, SuggestionFeedbackMixin, TranslationMixin, AiSearchMixin, CleanupMixin, AuthMixin, MediaUserMixin, WebhookMixin, WatchedMediaMixin, RatingPromptMixin, SimklMixin, SeasonFollowupMixin):
+class DatabaseManager(IntegrationMixin, RequestMixin, MetadataMixin, RequestQueueMixin, RequestExpiryMixin, RequestReplacementMixin, SuggestionFeedbackMixin, TranslationMixin, AiSearchMixin, CleanupMixin, AuthMixin, MediaUserMixin, WebhookMixin, WatchedMediaMixin, RatingPromptMixin, SimklMixin, FloppyMixin, SeasonFollowupMixin):
     """Singleton database manager with connection pooling."""
     
     _instance = None

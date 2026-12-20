@@ -293,6 +293,7 @@ def get_setup_status():
             # Simkl's device flow needs no client secret, so the client id alone
             # is the whole configuration requirement.
             'simkl_app_configured': bool(config.get('SIMKL_CLIENT_ID')),
+            'floppy_configured': bool(config.get('FLOPPY_URL')),
             'status': 'success'
         }), 200
     except Exception as e:
