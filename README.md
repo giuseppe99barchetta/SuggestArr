@@ -4,11 +4,11 @@
 
 ![SuggestArr: recommendations from what you watch, sent to Seer](docs/assets/suggestarr-hero.png)
 
-[![CI](https://img.shields.io/github/actions/workflow/status/giuseppe99barchetta/SuggestArr/ci.yml?branch=main&label=CI&logo=github&style=flat)](https://github.com/giuseppe99barchetta/SuggestArr/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/giuseppe99barchetta/SuggestArr/ci.yml?branch=nightly&label=CI&logo=github&style=flat)](https://github.com/giuseppe99barchetta/SuggestArr/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/giuseppe99barchetta/SuggestArr?style=flat)](https://github.com/giuseppe99barchetta/SuggestArr/releases)
 [![Stars](https://img.shields.io/github/stars/giuseppe99barchetta/SuggestArr?style=flat)](https://github.com/giuseppe99barchetta/SuggestArr/stargazers)
 [![License: MIT](https://img.shields.io/github/license/giuseppe99barchetta/SuggestArr?style=flat)](LICENSE.md)
-[![Last commit](https://img.shields.io/github/last-commit/giuseppe99barchetta/SuggestArr?style=flat)](https://github.com/giuseppe99barchetta/SuggestArr/commits)
+[![Platforms](https://img.shields.io/badge/platforms-linux%2Famd64%20%7C%20linux%2Farm64-blue?logo=linux&style=flat)](docs/INSTALLATION.md)
 [![Docker Pulls](https://img.shields.io/docker/pulls/ciuse99/suggestarr?label=Docker%20Pulls&logo=docker&style=flat)](https://hub.docker.com/r/ciuse99/suggestarr)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white&style=flat)](https://discord.gg/JXwFd3PnXY)
 
@@ -25,7 +25,7 @@ SuggestArr automates media recommendations and download requests based on what y
 - **Multi-user, with approval**: per-user suggestions, and optional approval before anything is requested.
 - **TMDb or AI**: similar titles from TMDb, or from any OpenAI-compatible LLM, including a local one such as Ollama.
 - **Self-hosted**: runs in your Docker, with SQLite, PostgreSQL or MySQL.
-- **No extra data sharing**: it talks only to your own services, TMDb and the LLM you choose.
+- **Your data stays yours**: it connects only to the services you configure: your media server, Seer, TMDb, and optionally Trakt, Simkl or an LLM.
 
 ## Features
 
