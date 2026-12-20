@@ -475,3 +475,12 @@ async def test_discover_page_errors_never_log_the_request_url(caplog):
     with patch.object(discover, '_get_session', AsyncMock(return_value=FakeSession([broken]))):
         assert await discover._fetch_discover_page('movie', {'with_origin_country': ['GB']}, 1) is None
     assert 'api.themoviedb.org' not in caplog.text and API_KEY not in caplog.text
+
+
+def test_validate_country_filters_returns_a_fixed_message_instead_of_raising():
+    from api_service.blueprints.jobs.routes import _validate_country_filters
+    assert _validate_country_filters([]) == 'filters must be an object'
+    assert _validate_country_filters({'with_origin_country': ['USA']}) == \
+        'with_origin_country must be a list of two-letter country codes'
+    filters = {'with_origin_country': ['gb']}
+    assert _validate_country_filters(filters) is None and filters['with_origin_country'] == ['GB']

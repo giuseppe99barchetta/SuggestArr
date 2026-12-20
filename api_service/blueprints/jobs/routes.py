@@ -259,13 +259,17 @@ def _validate_country_filters(filters):
     """Check a job's filters object and normalise its country-of-origin lists in place.
 
     :param filters: The ``filters`` value sent by the client.
-    :raises ValueError: When ``filters`` is not an object or a country list is malformed.
+    :return: A fixed error message, or ``None`` when the filters are valid.
     """
     if not isinstance(filters, dict):
-        raise ValueError('filters must be an object')
+        return 'filters must be an object'
     for key in COUNTRY_FILTER_KEYS:
         if key in filters:
-            filters[key] = validate_country_codes(filters[key], key)
+            try:
+                filters[key] = validate_country_codes(filters[key], key)
+            except ValueError:
+                return f'{key} must be a list of two-letter country codes'
+    return None
 
 
 def _list_import_config(data):
@@ -276,10 +280,9 @@ def _list_import_config(data):
     config.setdefault('delivery_mode', 'inherit')
     config.setdefault('seer_identity_mode', 'technical_user')
     validate_list_job(config)
-    try:
-        _validate_country_filters(config['filters'])
-    except ValueError as exc:
-        raise PublicListError(str(exc)) from None
+    country_error = _validate_country_filters(config['filters'])
+    if country_error:
+        raise PublicListError(country_error)
     if config['media_type'] not in ('movie', 'tv', 'both'):
         raise PublicListError('Select movies, TV shows or both.')
     if config['delivery_mode'] not in ('inherit', 'automatic', 'manual'):
@@ -574,10 +577,9 @@ def create_job():
                 'status': 'error',
                 'message': f'Missing required fields: {", ".join(missing)}'
             }), 400
-        try:
-            _validate_country_filters(data['filters'])
-        except ValueError as exc:
-            return jsonify({'status': 'error', 'message': str(exc)}), 400
+        country_error = _validate_country_filters(data['filters'])
+        if country_error:
+            return jsonify({'status': 'error', 'message': country_error}), 400
 
         # Set default job_type
         job_type = data.get('job_type', 'discover')
@@ -705,10 +707,9 @@ def update_job(job_id: int):
                 return jsonify({'status': 'error', 'message': 'Insufficient permissions'}), 403
 
         if 'filters' in data:
-            try:
-                _validate_country_filters(data['filters'])
-            except ValueError as exc:
-                return jsonify({'status': 'error', 'message': str(exc)}), 400
+            country_error = _validate_country_filters(data['filters'])
+            if country_error:
+                return jsonify({'status': 'error', 'message': country_error}), 400
 
         # Validate job_type if provided
         job_type = data.get('job_type', existing.get('job_type', 'discover'))
