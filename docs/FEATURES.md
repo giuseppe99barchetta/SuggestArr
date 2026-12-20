@@ -20,6 +20,15 @@ reject them, or blacklist them globally. **Approve all** and **Reject all** act 
 every suggestion waiting for approval that matches the current filters (up to 1000
 at a time), not only the cards loaded on screen.
 
+When request visibility is **own** or **own all**, each media user gets their own
+suggestion of a title: one person rejecting it, or leaving it waiting, no longer
+hides it from the others. The title is still requested only once: the first approval
+sends it and closes the other users' open suggestions as **Already requested**.
+A blacklist stays global; when an administrator blacklists a title, the other users'
+open suggestions of it are rejected too. With visibility **all** a title keeps a single
+suggestion, as before. Upgrading migrates the queue table in place (one suggestion per
+title and media user); downgrading afterwards is not supported.
+
 The global Request Workflow settings can also pause a job while its SuggestArr
 suggestions await review and automatically reject suggestions left pending for a
 configured number of days. The pause behavior can be overridden per job.

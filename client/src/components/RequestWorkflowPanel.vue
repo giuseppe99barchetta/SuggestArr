@@ -133,7 +133,7 @@ export default {
   emits: ['open', 'update:total'],
   props: { statusFilter: { type: String, default: 'all' }, searchQuery: { type: String, default: '' }, mediaType: { type: String, default: 'all' }, requestedFor: { type: String, default: 'all' }, sortBy: { type: String, default: 'date-desc' }, showHeader: { type: Boolean, default: true }, showEmpty: { type: Boolean, default: true }, bulkMode: { type: Boolean, default: false } },
   data() { return { items: [], selected: [], actionLoading: false, loadingAll: false, loadSeq: 0, swipeStart: null, seenMenuId: null, seenOptions: SEEN_OPTIONS, watchingElsewhereOption: WATCHING_ELSEWHERE_OPTION, seenRatingMode: false, seenRatingItem: null, jobs: [], jobId: null, loading: false, running: false, pausedMessage: '', pausedJobId: null, search: '', status: this.statusFilter, page: 1, pages: 1, total: 0, confirmation: null, searchTimer: null, observer: null, servers: null, watchProvidersByKey: {}, watchProviderRegion: '', configuredProviderIds: [],
-    statuses: [{ value: 'awaiting_approval', label: 'Awaiting approval' }, { value: 'queued', label: 'Queued' }, { value: 'submitted', label: 'Submitted' }, { value: 'rejected', label: 'Rejected' }, { value: 'failed', label: 'Failed' }, { value: 'blacklisted', label: 'Blacklisted' }] }; },
+    statuses: [{ value: 'awaiting_approval', label: 'Awaiting approval' }, { value: 'queued', label: 'Queued' }, { value: 'submitted', label: 'Submitted' }, { value: 'rejected', label: 'Rejected' }, { value: 'failed', label: 'Failed' }, { value: 'already_requested', label: 'Already requested' }, { value: 'blacklisted', label: 'Blacklisted' }] }; },
   computed: {
     selectedItems() { return this.items.filter(item => this.selected.includes(item.id)); },
     canApprove() { return this.selectedItems.length > 0 && this.selectedItems.every(item => item.status === 'awaiting_approval'); },
@@ -213,7 +213,7 @@ export default {
     },
     reloadSoon() { clearTimeout(this.searchTimer); this.searchTimer = setTimeout(() => this.load(1), 250); },
     statusTone(status) { return { awaiting_approval: 'caution', queued: 'notice', submitting: 'notice', failed: 'bad', blacklisted: 'bad' }[status] || 'neutral'; },
-    statusLabel(status) { return { awaiting_approval: 'Needs approval', queued: 'Queued', submitting: 'Sending', rejected: 'Rejected', failed: 'Failed', blacklisted: 'Blacklisted' }[status] || status; },
+    statusLabel(status) { return { awaiting_approval: 'Needs approval', queued: 'Queued', submitting: 'Sending', rejected: 'Rejected', failed: 'Failed', already_requested: 'Already requested', blacklisted: 'Blacklisted' }[status] || status; },
     formatRating(value) { if (value === null || value === undefined || value === '') return 'N/A'; const rating = Number(value); return Number.isFinite(rating) ? rating.toFixed(1) : 'N/A'; },
     openItem(item) {
       if (!this.bulkMode) {

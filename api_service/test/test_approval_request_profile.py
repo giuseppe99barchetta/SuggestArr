@@ -37,7 +37,7 @@ def _queue(rows):
     connection.executescript("""
         CREATE TABLE pending_requests (id INTEGER PRIMARY KEY, tmdb_id TEXT, media_type TEXT,
             status TEXT, owner_id INTEGER, payload TEXT, job_id INTEGER, execution_id INTEGER,
-            decided_by INTEGER, decided_at TIMESTAMP);
+            decided_by INTEGER, decided_at TIMESTAMP, last_error TEXT);
     """)
     connection.executemany(
         "INSERT INTO pending_requests (id,tmdb_id,media_type,status,owner_id,payload) "
@@ -210,6 +210,7 @@ class _FailingStatusChange:
 
         class Cursor:
             rowcount = 0
+            connection = cursor.connection
 
             def execute(self, sql, params=()):
                 if 'SET status=' in sql:

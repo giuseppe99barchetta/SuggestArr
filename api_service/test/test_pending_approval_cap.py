@@ -231,17 +231,20 @@ def _server_queue(db_type, cursor):
 @pytest.mark.parametrize("db_type", ["postgres", "mysql"])
 @pytest.mark.parametrize(("cap", "pending", "inserted"), [(0, 5, True), (1, 0, True), (1, 1, False)])
 def test_server_databases_lock_count_then_insert_in_one_transaction(db_type, cap, pending, inserted):
-    results = [[(cap,)], [(pending,)]] if cap else [[(cap,)]]
-    cursor = StrictCursor(results + [[(9,)]])  # last one: Postgres re-reads the new id
+    results = [[(1,)], [(cap,)]] + ([[(pending,)]] if cap else [])  # first: the title lock
+    # Then blacklist and title checks (empty), and Postgres re-reads the new id.
+    cursor = StrictCursor(results + [[], [], [(9,)]])
     queue, conn = _server_queue(db_type, cursor)
 
     assert queue.enqueue_request("1", "movie", "u", {}, status="awaiting_approval", job_id=4) is inserted
 
     sql = [statement for statement, _ in cursor.statements]
-    assert sql[0] == "SELECT max_pending_approvals_per_user FROM discover_jobs WHERE id=%s FOR UPDATE"
-    assert cursor.statements[0][1] == (4,)
+    assert sql[0] == ("SELECT pg_advisory_xact_lock(hashtext(%s))" if db_type == "postgres"
+                      else "SELECT GET_LOCK(%s, 30)")
+    assert sql[1] == "SELECT max_pending_approvals_per_user FROM discover_jobs WHERE id=%s FOR UPDATE"
+    assert cursor.statements[1][1] == (4,)
     if cap:
-        assert sql[1].startswith("SELECT COUNT(*) FROM pending_requests")
+        assert sql[2].startswith("SELECT COUNT(*) FROM pending_requests")
     inserts = [statement for statement in sql if statement.startswith("INSERT")]
     assert len(inserts) == (1 if inserted else 0)
     assert all("VALUES" in statement and "SELECT" not in statement for statement in inserts)

@@ -112,3 +112,8 @@ test('watching-elsewhere in both menu modes stops propagation and saves feedback
   assert.match(method, /this\.seenMenuId = null;/);
   assert.match(method, /catch \(error\)[\s\S]*?return false;/);
 });
+
+test('suggestions closed for another user have a readable label and filter', () => {
+  assert.match(source, /already_requested: 'Already requested'/);
+  assert.match(source, /\{ value: 'already_requested', label: 'Already requested' \}/);
+});

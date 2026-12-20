@@ -1,6 +1,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import yaml
 from flask import Flask, g
 
@@ -22,7 +23,8 @@ def _client():
     return app.test_client()
 
 
-def test_suggestion_all_status_reaches_repository():
+@pytest.mark.parametrize('status', ['all', 'already_requested'])
+def test_suggestion_status_reaches_repository(status):
     class SuggestionsDatabase:
         db_type = 'sqlite'
 
@@ -35,10 +37,10 @@ def test_suggestion_all_status_reaches_repository():
 
     database = SuggestionsDatabase()
     with patch('api_service.api.v1.blueprint.DatabaseManager', return_value=database):
-        response = _client().get('/api/v1/suggestions?status=all')
+        response = _client().get(f'/api/v1/suggestions?status={status}')
 
     assert response.status_code == 200
-    assert database.status == 'all'
+    assert database.status == status
 
 
 def test_job_payload_includes_all_safe_job_configuration_fields():
@@ -73,7 +75,8 @@ def test_openapi_documents_public_filters_and_full_resource_schemas():
         parameter for parameter in spec['paths']['/api/v1/suggestions']['get']['parameters']
         if parameter['name'] == 'status'
     )
-    assert 'all' in suggestion_status['schema']['enum']
+    assert {'all', 'already_requested'} <= set(suggestion_status['schema']['enum'])
+    assert 'already_requested' in spec['components']['schemas']['Suggestion']['properties']['status']['enum']
     assert {'filters', 'request_profiles', 'approval_pause_mode', 'max_requests_per_user', 'request_limit_window_hours', 'max_pending_approvals_per_user'} <= set(spec['components']['schemas']['Job']['properties'])
     assert {'request_profile', 'media_user_id', 'user_name'} <= set(spec['components']['schemas']['Suggestion']['properties'])
     assert {'source_origin', 'source_media_id', 'media_user', 'metadata'} <= set(spec['components']['schemas']['Request']['properties'])

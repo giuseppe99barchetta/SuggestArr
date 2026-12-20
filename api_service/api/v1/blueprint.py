@@ -389,7 +389,7 @@ def suggestions():
     pagination = _page_args()
     status = request.args.get('status', 'awaiting_approval')
     media_type = request.args.get('media_type', 'all')
-    if not pagination or status not in ('all', 'awaiting_approval', 'queued', 'submitting', 'submitted', 'rejected', 'failed', 'blacklisted') or media_type not in ('all', 'movie', 'tv'):
+    if not pagination or status not in ('all', 'awaiting_approval', 'queued', 'submitting', 'submitted', 'rejected', 'failed', 'already_requested', 'blacklisted') or media_type not in ('all', 'movie', 'tv'):
         return jsonify({'error': {'code': 'validation_error', 'message': 'Invalid query parameters.'}}), 400
     search = request.args.get('search', '')
     if len(search) > 100:
@@ -426,7 +426,8 @@ def suggestion_actions():
                                         include_unassigned=unassigned)
     elif action == 'blacklist':
         changed = db.decide_suggestions(ids, owner_id, int(g.current_user['id']), False, True,
-                                        include_unassigned=unassigned)
+                                        include_unassigned=unassigned,
+                                        is_admin=g.current_user.get('role') == 'admin')
     elif action == 'retry':
         changed = db.retry_suggestions(ids, owner_id, unassigned)
     else:
@@ -485,7 +486,8 @@ def installation_stats():
     job_types = ('discover', 'recommendation', 'trakt_recommendations', 'list_import')
     jobs_by_type = {job_type: sum(job.get('job_type') == job_type for job in jobs) for job_type in job_types}
 
-    suggestion_statuses = ('awaiting_approval', 'queued', 'submitting', 'submitted', 'rejected', 'failed', 'blacklisted')
+    suggestion_statuses = ('awaiting_approval', 'queued', 'submitting', 'submitted', 'rejected', 'failed',
+                           'already_requested', 'blacklisted')
     run_statuses = ('queued', 'running', 'completed', 'failed', 'skipped')
     suggestion_by_status, suggestion_total = _status_counts(db, 'pending_requests', suggestion_statuses)
     run_by_status, run_total = _status_counts(db, 'job_execution_history', run_statuses)

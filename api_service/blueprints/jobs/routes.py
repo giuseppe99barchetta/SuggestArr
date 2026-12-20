@@ -489,7 +489,8 @@ def _decide_suggestions(approve, blacklist=False):
     db = JobRepository().db
     scope = request_scope.suggestion_scope(db, g.current_user, load_env_vars())
     changed = db.decide_suggestions(ids, scope.owner_id, int(g.current_user['id']), approve, blacklist,
-                                    include_unassigned=scope.include_unassigned)
+                                    include_unassigned=scope.include_unassigned,
+                                    is_admin=g.current_user.get('role') == 'admin')
     return jsonify({'status': 'success', 'updated': changed}), 200
 
 

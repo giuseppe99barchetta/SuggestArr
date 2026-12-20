@@ -205,7 +205,7 @@ class _Queue(RequestQueueMixin):
         self.connection.executescript(
             "CREATE TABLE pending_requests (id INTEGER PRIMARY KEY, tmdb_id TEXT, media_type TEXT, user_id TEXT,"
             " payload TEXT, status TEXT, job_id INTEGER, owner_id INTEGER, execution_id TEXT, decided_by INTEGER,"
-            " decided_at TIMESTAMP);"
+            " decided_at TIMESTAMP, last_error TEXT);"
             "CREATE TABLE suggestion_blacklist (tmdb_id TEXT, media_type TEXT, created_by INTEGER);")
         self.logger = MagicMock()
         self.enqueue_webhook_event = MagicMock()

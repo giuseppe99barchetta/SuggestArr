@@ -391,6 +391,7 @@ export default {
         { value: 'sent', label: 'Sent' },
         { value: 'rejected', label: 'Rejected' },
         { value: 'failed', label: 'Failed' },
+        { value: 'already_requested', label: 'Already requested' },
         { value: 'blacklisted', label: 'Blacklisted' }
       ]
     };
