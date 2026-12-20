@@ -1,6 +1,6 @@
 # Contributing to Suggestarr
 
-Thank you for considering contributing to this project! Here's how you can get started:
+Thank you for considering contributing to this project! Here's how you can get started. By participating you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## How to Contribute:
 - **Report Issues**: If you find bugs or issues, please open an issue on GitHub.

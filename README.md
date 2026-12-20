@@ -93,7 +93,7 @@ You can also help without donating: star the repo ⭐, report bugs, or share Sug
 
 ## Community and contributing
 
-Questions, ideas and help on [Discord](https://discord.gg/JXwFd3PnXY). Issues and pull requests are welcome.
+Questions, ideas and help on [Discord](https://discord.gg/JXwFd3PnXY). Issues and pull requests are welcome. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md); see also [Accessibility](ACCESSIBILITY.md) and [Security](SECURITY.md).
 
 ## License
 
