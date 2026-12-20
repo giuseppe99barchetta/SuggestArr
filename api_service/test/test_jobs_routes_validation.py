@@ -122,7 +122,7 @@ def test_update_job_rejects_invalid_rolling_request_limit(monkeypatch):
     repository.update_job.assert_not_called()
 
 
-@pytest.mark.parametrize("value", [-1, 1001, "many"])
+@pytest.mark.parametrize("value", [-1, 1001, "many", -0.5, 1000.9, 2.0, "2.5", True, False, None, [3]])
 def test_update_job_rejects_invalid_pending_approval_cap(monkeypatch, value):
     existing = {"id": 1, "job_type": "recommendation", "owner_id": 1, "media_type": "movie", "user_ids": ["u1"]}
     client, repository = _make_client(monkeypatch, existing_job=existing)
@@ -329,3 +329,17 @@ def test_history_limit_is_clamped(monkeypatch, raw, expected):
 
     assert response.status_code == 200
     repository.get_recent_history.assert_called_once_with(expected, owner_id=None)
+
+
+@pytest.mark.parametrize("value", [-0.5, 1000.9, True, "1.5"])
+def test_create_job_rejects_non_integer_pending_approval_cap(monkeypatch, value):
+    client, repository = _make_client(monkeypatch)
+
+    response = client.post("/api/jobs", json={
+        "name": "Capped", "job_type": "discover", "media_type": "movie", "filters": {},
+        "schedule_type": "preset", "schedule_value": "daily", "max_pending_approvals_per_user": value,
+    })
+
+    assert response.status_code == 400
+    assert "max_pending_approvals_per_user" in response.get_json()["message"]
+    repository.create_job.assert_not_called()

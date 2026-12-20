@@ -75,14 +75,20 @@ def _localize_preview(items):
 
 def _validate_request_limits(data):
     """Normalise the optional per-user automation guardrails."""
+    def whole(value):
+        # int() alone would turn true into 1 and -0.5 into 0; only whole numbers or their strings pass.
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
+            raise ValueError
+        return int(value)
+
     try:
         for field in ('max_requests_per_user', 'max_pending_approvals_per_user'):
             if field in data:
-                data[field] = int(data[field])
+                data[field] = whole(data[field])
                 if not 0 <= data[field] <= 1000:
                     raise ValueError
         if 'request_limit_window_hours' in data:
-            data['request_limit_window_hours'] = int(data['request_limit_window_hours'])
+            data['request_limit_window_hours'] = whole(data['request_limit_window_hours'])
             if not 1 <= data['request_limit_window_hours'] <= 24 * 365:
                 raise ValueError
     except (TypeError, ValueError):

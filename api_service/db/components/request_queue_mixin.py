@@ -168,6 +168,20 @@ class RequestQueueMixin:
         """
         params = (str(tmdb_id), media_type, user_id, json.dumps(payload), status, job_id, owner_id, execution_id)
         ph = '?' if self.db_type == 'sqlite' else '%s'
+        capped = status == 'awaiting_approval' and job_id is not None
+        if capped:
+            # Count and insert in one statement, so concurrent runs cannot both pass the job's
+            # per-user cap on suggestions awaiting approval (#600).
+            query = """
+                INSERT OR IGNORE INTO pending_requests
+                    (tmdb_id, media_type, user_id, payload, status, job_id, owner_id, execution_id)
+                SELECT ?, ?, ?, ?, ?, ?, ?, ?
+                FROM (SELECT 1 AS one) AS gate LEFT JOIN discover_jobs j ON j.id = ?
+                WHERE COALESCE(j.max_pending_approvals_per_user, 0) <= 0
+                   OR (SELECT COUNT(*) FROM pending_requests p WHERE p.status = 'awaiting_approval'
+                       AND p.job_id = ? AND COALESCE(p.user_id, '') = ?) < j.max_pending_approvals_per_user
+            """
+            params += (job_id, job_id, '' if user_id is None else str(user_id))
 
         if self.db_type in ['mysql', 'mariadb']:
             query = query.replace("INSERT OR IGNORE", "INSERT IGNORE").replace("?", "%s")
@@ -178,6 +192,10 @@ class RequestQueueMixin:
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
+                if capped and self.db_type != 'sqlite':
+                    # SQLite takes its write lock before the INSERT reads; elsewhere a second
+                    # transaction waits here and then counts the first one's committed row.
+                    cursor.execute(f"SELECT id FROM discover_jobs WHERE id={ph} FOR UPDATE", (job_id,))
                 cursor.execute(query, params)
                 inserted = cursor.rowcount > 0
                 delivery_id = getattr(cursor, 'lastrowid', None) if inserted else None

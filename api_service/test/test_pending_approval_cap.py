@@ -61,6 +61,7 @@ def test_user_at_the_cap_is_skipped_while_others_are_queued(db, caplog):
     _row(db, "2", "awaiting_approval", job, "u")
     # Other jobs and closed or delivered rows never count.
     _row(db, "3", "awaiting_approval", other_job, "v")
+    _row(db, "6", "awaiting_approval", other_job, "v")  # v is at the cap in the other job only
     _row(db, "4", "rejected", job, "v")
     _row(db, "5", "queued", job, "v")
 
@@ -157,3 +158,49 @@ async def test_plex_skips_the_capped_user_group_before_the_llm(capped_db):
     await handler._process_seed_groups(seeds)
 
     assert [call.args[0]["id"] for call in handler.process_llm_recommendations.await_args_list] == ["v"]
+
+
+def test_concurrent_enqueues_never_exceed_the_cap(db):
+    """Both callers pass the early check together; only one insert may land."""
+    import threading
+    job = _job(db, 1)
+    barrier = threading.Barrier(2, timeout=5)
+    count = db.count_pending_approvals
+
+    def count_then_wait(*args):
+        result = count(*args)
+        barrier.wait()
+        return result
+
+    results = []
+    with patch.object(db, "count_pending_approvals", side_effect=count_then_wait):
+        threads = [threading.Thread(target=lambda t=t: results.append(_enqueue(db, t, job, "u")))
+                   for t in ("31", "32")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    assert sorted(results) == [False, True]
+    assert count(job, "u") == 1
+
+
+def test_postgres_and_mysql_lock_the_job_row_before_the_guarded_insert():
+    from api_service.db.components.request_queue_mixin import RequestQueueMixin
+
+    for db_type in ("postgres", "mysql"):
+        cursor = MagicMock(rowcount=0)
+        conn = MagicMock()
+        conn.cursor.return_value = cursor
+        conn.__enter__.return_value = conn
+        queue = RequestQueueMixin.__new__(RequestQueueMixin)
+        queue.db_type, queue.logger = db_type, MagicMock()
+        queue.get_connection = lambda: conn
+        queue.check_request_exists = queue.is_suggestion_blacklisted = lambda *a: False
+        queue._automated_submission_skip_reason = lambda *a: None
+
+        queue.enqueue_request("1", "movie", "u", {}, status="awaiting_approval", job_id=4)
+
+        statements = [call.args[0] for call in cursor.execute.call_args_list]
+        assert "FOR UPDATE" in statements[0] and cursor.execute.call_args_list[0].args[1] == (4,)
+        assert "max_pending_approvals_per_user" in statements[1] and "?" not in statements[1]
