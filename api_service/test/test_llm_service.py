@@ -244,6 +244,64 @@ class TestGenerationSettings(unittest.TestCase):
 
         self.assertIsNone(settings["reasoning_effort"])
 
+    def test_any_provider_switch_sends_reasoning_effort_to_a_compatible_gateway(self):
+        config = {**_GPT5_UNSET_TEMPERATURE_CONFIG, "OPENAI_BASE_URL": "http://localhost:4000/v1",
+                  "LLM_REASONING_EFFORT_ANY_PROVIDER": True}
+
+        self.assertEqual(_resolve_generation_settings(config, "qwen3-alias", legacy_temperature=0.7)["reasoning_effort"], "high")
+        self.assertIsNone(_resolve_generation_settings({**config, "LLM_REASONING_EFFORT_ANY_PROVIDER": False},
+                                                       "qwen3-alias", legacy_temperature=0.7)["reasoning_effort"])
+
+    def test_any_provider_switch_still_omits_an_empty_or_invalid_effort(self):
+        for effort in ("", "extreme"):
+            config = {"LLM_REASONING_EFFORT": effort, "LLM_REASONING_EFFORT_ANY_PROVIDER": True,
+                      "OPENAI_BASE_URL": "http://localhost:4000/v1"}
+            self.assertIsNone(_resolve_generation_settings(config, "m", legacy_temperature=0.7)["reasoning_effort"])
+
+    def test_only_a_true_switch_counts(self):
+        config = {"LLM_REASONING_EFFORT": "low", "LLM_REASONING_EFFORT_ANY_PROVIDER": "true",
+                  "OPENAI_BASE_URL": "http://localhost:4000/v1"}
+        self.assertIsNone(_resolve_generation_settings(config, "m", legacy_temperature=0.7)["reasoning_effort"])
+
+
+class TestLlmJobTimeout(unittest.TestCase):
+
+    def test_valid_values_are_used_and_anything_else_falls_back_to_120(self):
+        from api_service.services.llm.llm_service import llm_job_timeout
+        self.assertEqual(llm_job_timeout({"LLM_TIMEOUT_SECONDS": 30}), 30)
+        self.assertEqual(llm_job_timeout({"LLM_TIMEOUT_SECONDS": 600}), 600)
+        for bad in (None, 29, 601, "300", True, 300.0):
+            self.assertEqual(llm_job_timeout({"LLM_TIMEOUT_SECONDS": bad}), 120, bad)
+        self.assertEqual(llm_job_timeout({}), 120)
+
+    def test_recommendation_jobs_use_the_configured_timeout_and_ai_search_keeps_120(self):
+        from api_service.services.llm import llm_service
+        config = {"OPENAI_API_KEY": "k", "LLM_TIMEOUT_SECONDS": 450, **_DEFAULT_CONFIG}
+        built = []
+        real = llm_service.get_llm_client
+
+        def spy(*args, **kwargs):
+            client = real(*args, **kwargs)
+            built.append(client.timeout)
+            return None  # stop before any request
+
+        with patch("api_service.services.llm.llm_service.get_llm_client", side_effect=spy), \
+             patch("api_service.services.llm.llm_service.ConfigService.get_runtime_config", return_value=config):
+            asyncio.run(get_recommendations_from_history([{"title": "Film A"}], max_results=1))
+            asyncio.run(llm_service.interpret_search_query("q", [], user_id=None))
+        self.assertEqual(built, [450, 120])
+
+    def test_the_public_only_client_gets_the_same_timeout(self):
+        from api_service.services.llm import llm_service
+        config = {"OPENAI_API_KEY": "k", "OPENAI_BASE_URL": "https://api.example.com/v1", "_LLM_PUBLIC_ONLY": True}
+        from api_service.services.http.public_only_transport import PublicOnlyTransport
+        client = llm_service.get_llm_client(config=config, timeout=321)
+        self.assertIsNotNone(client)
+        self.assertIsInstance(client._client._transport, PublicOnlyTransport)
+        self.assertEqual(client.timeout, 321)
+        self.assertEqual(client._client.timeout.read, 321)
+
+
 class TestCallWithValidation(unittest.IsolatedAsyncioTestCase):
 
     def _make_client(self, *responses):
@@ -532,6 +590,60 @@ class TestGetRecommendationsFromHistory(unittest.IsolatedAsyncioTestCase):
         self.assertIn("up to 2 similar movies for EACH watched title", prompt)
         self.assertIn("up to 4 recommendations in total", prompt)
 
+    async def test_accepts_taste_profile_title_as_source(self):
+        """A positive rating shown in the prompt is a valid source_title, with the same per-source cap."""
+        recs = [
+            {"title": "From history", "year": 2020, "source_title": "Film A", "rationale": "a"},
+            {"title": "Loved pick", "year": 2021, "source_title": "Loved Film (2019)", "rationale": "l"},
+            {"title": "Loved pick 2", "year": 2021, "source_title": "loved film", "rationale": "l"},
+            {"title": "Loved over cap", "year": 2021, "source_title": "Loved Film", "rationale": "l"},
+            {"title": "Wanted pick", "year": 2022, "source_title": "Wanted Show", "rationale": "w"},
+            {"title": "Saved pick", "year": 2023, "source_title": "Saved Film", "rationale": "s"},
+        ]
+        taste_profile = {
+            "loved": [{"title": "Loved Film", "year": 2019}],
+            "interested": [{"title": "Wanted Show", "year": 2018}],
+            "saved": [{"title": "Saved Film", "year": None}],
+            "disliked": [],
+            "uninterested": [],
+        }
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = AsyncMock(return_value=_mock_openai_response(_wrap_recs(recs)))
+        with patch("api_service.services.llm.llm_service.get_llm_client", return_value=mock_client), \
+             patch("api_service.services.llm.llm_service.ConfigService.get_runtime_config", return_value=_DEFAULT_CONFIG):
+            result = await get_recommendations_from_history(
+                [{"title": "Film A"}], max_results=2, taste_profile=taste_profile
+            )
+
+        self.assertEqual(
+            [rec["title"] for rec in result],
+            ["From history", "Loved pick", "Loved pick 2", "Wanted pick", "Saved pick"],
+        )
+        self.assertEqual(result[1]["source_title"], "Loved Film")
+
+    async def test_still_drops_unknown_and_negative_taste_sources(self):
+        """Titles that are neither watched nor positively rated are still rejected as sources."""
+        recs = [
+            {"title": "Good", "year": 2020, "source_title": "Film A", "rationale": "a"},
+            {"title": "Made up", "year": 2020, "source_title": "Never Mentioned", "rationale": "x"},
+            {"title": "From dislike", "year": 2020, "source_title": "Disliked Film", "rationale": "x"},
+            {"title": "From pass", "year": 2020, "source_title": "Passed Film", "rationale": "x"},
+        ]
+        taste_profile = {
+            "loved": [{"title": "Loved Film", "year": 2019}],
+            "disliked": [{"title": "Disliked Film", "year": 2015}],
+            "uninterested": [{"title": "Passed Film", "year": 2016}],
+        }
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = AsyncMock(return_value=_mock_openai_response(_wrap_recs(recs)))
+        with patch("api_service.services.llm.llm_service.get_llm_client", return_value=mock_client), \
+             patch("api_service.services.llm.llm_service.ConfigService.get_runtime_config", return_value=_DEFAULT_CONFIG):
+            result = await get_recommendations_from_history(
+                [{"title": "Film A"}], max_results=5, taste_profile=taste_profile
+            )
+
+        self.assertEqual([rec["title"] for rec in result], ["Good"])
+
     async def test_returns_empty_list_when_no_llm_client(self):
         with patch("api_service.services.llm.llm_service.get_llm_client", return_value=None):
             result = await get_recommendations_from_history([{"title": "Film A"}], max_results=3)
@@ -605,6 +717,33 @@ class TestGetRecommendationsFromHistory(unittest.IsolatedAsyncioTestCase):
              patch("api_service.services.llm.llm_service.ConfigService.get_runtime_config", return_value=config):
             result = await get_recommendations_from_history(history, max_results=5)
         self.assertEqual(result, [])
+
+    async def test_connection_and_timeout_errors_return_empty_list(self):
+        """A provider that times out or is unreachable must not fail the job."""
+        import httpx2
+        from openai import APIConnectionError, APITimeoutError
+        request = httpx2.Request("POST", "http://llm.local/v1/chat/completions")
+        history = [{"title": "Inception", "year": 2010}]
+        for error in (APITimeoutError(request=request), APIConnectionError(request=request)):
+            mock_client = MagicMock()
+            mock_client.chat.completions.create = AsyncMock(side_effect=error)
+            with patch("api_service.services.llm.llm_service.get_llm_client", return_value=mock_client), \
+                 patch("api_service.services.llm.llm_service.ConfigService.get_runtime_config", return_value=_DEFAULT_CONFIG):
+                result = await get_recommendations_from_history(history, max_results=5)
+            self.assertEqual(result, [], type(error).__name__)
+
+    async def test_other_provider_errors_still_propagate(self):
+        """Over-catching guard: a bad API key keeps failing the job loudly."""
+        import httpx2
+        from openai import AuthenticationError
+        response = httpx2.Response(401, request=httpx2.Request("POST", "http://llm.local/v1/x"))
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = AsyncMock(
+            side_effect=AuthenticationError("bad key", response=response, body=None))
+        with patch("api_service.services.llm.llm_service.get_llm_client", return_value=mock_client), \
+             patch("api_service.services.llm.llm_service.ConfigService.get_runtime_config", return_value=_DEFAULT_CONFIG):
+            with self.assertRaises(AuthenticationError):
+                await get_recommendations_from_history([{"title": "Inception", "year": 2010}], max_results=5)
 
     async def test_strips_markdown_code_fences(self):
         recs = [{"title": "Tenet", "year": 2020, "source_title": "Inception", "rationale": "ok"}]

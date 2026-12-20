@@ -187,3 +187,18 @@ test('Job dialog: a Radarr profile without a root folder cannot be saved', async
   await expect.poll(() => page.evaluate(() => window.savedJob?.request_profiles)).toEqual({
     movie: { profileId: 4, rootFolder: '/anime' }, tv: {} });
 });
+
+for (const width of [1280, 390]) {
+  test(`Job dialog: per-user cap on suggestions awaiting approval round-trips at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    const errors = await jobModal(page, { ...arrJob, delivery_mode: 'manual', max_pending_approvals_per_user: 3 });
+    const field = page.getByRole('spinbutton', { name: 'Pending per user' });
+    await expect(field).toHaveValue('3');
+    await field.fill('4');
+    await field.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath(`job-pending-cap-${width}.png`) });
+    await page.getByRole('dialog').getByRole('button', { name: 'Save job' }).click();
+    await expect.poll(() => page.evaluate(() => window.savedJob?.max_pending_approvals_per_user)).toBe(4);
+    expect(errors).toEqual([]);
+  });
+}

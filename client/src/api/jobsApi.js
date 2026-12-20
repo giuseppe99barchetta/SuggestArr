@@ -159,6 +159,15 @@ export const jobsApi = {
   },
 
   /**
+   * Get every country TMDb knows, for the country-of-origin filters.
+   * @returns {Promise<Object>} Response with a countries array of { iso_3166_1, english_name }.
+   */
+  async getCountries() {
+    const response = await axios.get('/api/jobs/countries');
+    return response.data;
+  },
+
+  /**
    * Get available watch provider regions from TMDb.
    * @returns {Promise<Object>} Response with regions array.
    */

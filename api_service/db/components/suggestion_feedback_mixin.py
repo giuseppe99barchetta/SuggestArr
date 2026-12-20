@@ -12,7 +12,8 @@ from api_service.db.components.suggestion_ownership import ownership_clause
 # What a person can say about a title, and the optional reason they give. Shared by the
 # Requests and AI Search routes so the two pages accept exactly the same ratings.
 FEEDBACK_VALUES = {'interested', 'not_interested', 'already_seen', 'seen_liked',
-                   'seen_disliked', 'too_similar', 'save_for_later'}
+                   'seen_disliked', 'too_similar', 'save_for_later',
+                   'watching_elsewhere'}
 FEEDBACK_REASONS = {'genre', 'provider', 'content', 'title', 'other'}
 
 
@@ -20,8 +21,10 @@ class SuggestionFeedbackMixin:
     # Feedback that stops a title being suggested again. The two "seen" verdicts belong
     # here even though one is positive: the user has already watched the title, so
     # re-suggesting it is exactly the annoyance the rating was meant to end.
+    # 'watching_elsewhere' belongs here for the same reason: the user wants to watch it
+    # on another streaming service, so it should not be re-suggested or downloaded.
     NEGATIVE_FEEDBACK = {'not_interested', 'already_seen', 'seen_liked', 'seen_disliked',
-                         'too_similar'}
+                         'too_similar', 'watching_elsewhere'}
 
     # What each rating says about taste, and how loudly. These are deliberately not one
     # signed scale: "I want to watch this" and "I watched it and loved it" are different
@@ -29,12 +32,15 @@ class SuggestionFeedbackMixin:
     # 'already_seen' is absent on purpose. Having watched a title is not a verdict on it,
     # so it suppresses the title while teaching nothing. 'too_similar' is absent too: it
     # is a complaint about repetition in the list, not about the title itself.
+    # 'watching_elsewhere' is an approved pick the user plans to watch on another service,
+    # so it teaches light interest (matching save_for_later) without claiming it was watched.
     # The strength mirrors the ranking weights below: a watched verdict and active
     # interest both weigh 2, bookmarking weighs 1. What differs is what they are
     # evidence of, which is why the prompt keeps all three apart.
     TASTE_FEEDBACK = {
         'seen_liked': ('liked', 'watched'),
         'interested': ('liked', 'strong'),
+        'watching_elsewhere': ('liked', 'weak'),
         'save_for_later': ('liked', 'weak'),
         'seen_disliked': ('disliked', 'watched'),
         'not_interested': ('disliked', 'weak'),
@@ -48,6 +54,7 @@ class SuggestionFeedbackMixin:
     POSITIVE_WEIGHTS = {
         'seen_liked': 2,
         'interested': 2,
+        'watching_elsewhere': 1,
         'save_for_later': 1,
     }
 

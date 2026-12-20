@@ -746,7 +746,7 @@ class TestRequestMedia(unittest.IsolatedAsyncioTestCase):
 
     async def test_returns_false_when_already_in_pending(self):
         client = _make_client()
-        client.pending_requests.add(('movie', '123'))
+        client.pending_requests.add(('movie', '123', None))
         result = await client.request_media('movie', {'id': 123})
         self.assertFalse(result)
 
@@ -765,7 +765,7 @@ class TestRequestMedia(unittest.IsolatedAsyncioTestCase):
             MockDB.return_value.enqueue_request.return_value = True
             result = await client.request_media('movie', {'id': 789}, user=user)
         self.assertTrue(result)
-        self.assertIn(('movie', '789'), client.pending_requests)
+        self.assertIn(('movie', '789', 9), client.pending_requests)
 
 
 class TestResolveJellyfinSeerUser(unittest.IsolatedAsyncioTestCase):

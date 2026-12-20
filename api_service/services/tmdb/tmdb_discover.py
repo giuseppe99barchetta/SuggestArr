@@ -9,7 +9,7 @@ from urllib.parse import quote_plus
 
 from api_service.config.logger_manager import LoggerManager
 from api_service.observability.metrics import integration_error
-from api_service.services.filter_normalization import build_tmdb_params, normalize_filters
+from api_service.services.filter_normalization import build_tmdb_params, normalize_country_codes, normalize_filters
 
 # Constants
 HTTP_OK = {200, 201}
@@ -118,6 +118,8 @@ class TMDbDiscover:
         imdb_min_votes = filters.get('imdb_min_votes')
         include_no_rating = filters.get('include_no_rating', True)
         use_imdb = rating_source in ('imdb', 'both') and self.omdb_client is not None
+        # TMDb ignores without_origin_country, so excluded countries are checked here.
+        excluded_countries = set(normalize_country_codes(filters.get('without_origin_country')))
 
         if use_imdb:
             self.logger.info(
@@ -126,8 +128,12 @@ class TMDbDiscover:
             )
 
         async def process_item(item):
+            if excluded_countries and not await self._passes_country_exclusion(item, media_type, excluded_countries):
+                return None
             if use_imdb:
-                imdb_id = await self._get_imdb_id(item['id'], media_type)
+                # A movie whose country came from its details already carries its IMDb ID.
+                imdb_id = (item.pop('_details_imdb_id') if '_details_imdb_id' in item
+                           else await self._get_imdb_id(item['id'], media_type))
                 if imdb_id:
                     imdb_data = await self.omdb_client.get_rating(imdb_id)
                     if not self._check_imdb_filter(
@@ -232,12 +238,75 @@ class TMDbDiscover:
                     )
         except aiohttp.ClientError as e:
             integration_error("tmdb")
-            self.logger.error(f"HTTP error during discover: {str(e)}")
+            self.logger.error(f"HTTP error during discover: {type(e).__name__}")
         except asyncio.TimeoutError:
             integration_error("tmdb")
             self.logger.error("Timeout during discover request")
 
         return None
+
+    async def _passes_country_exclusion(self, item: Dict[str, Any], media_type: str, excluded: set) -> bool:
+        """
+        Whether a discovered title comes from none of the excluded countries.
+
+        TV results carry ``origin_country``; movie results do not, so their countries come from a
+        details call (origin, else production countries). A failed lookup skips the title.
+
+        Args:
+            item: Raw TMDb discover result.
+            media_type: 'movie' or 'tv'.
+            excluded: Upper-case country codes to skip.
+
+        Returns:
+            True when the title may be requested.
+        """
+        title = item.get('title') or item.get('name') or 'Unknown'
+        countries = normalize_country_codes(item.get('origin_country'))
+        if not countries:
+            countries = await self._get_title_countries(item, media_type)
+            if countries is None:
+                self.logger.debug("Skipping %s: country of origin could not be checked", title)
+                return False
+        matched = sorted(set(countries) & excluded)
+        if matched:
+            self.logger.debug("Skipping %s: excluded country of origin %s", title, ', '.join(matched))
+            return False
+        return True
+
+    async def _get_title_countries(self, item: Dict[str, Any], media_type: str) -> Optional[List[str]]:
+        """
+        Countries a title comes from, read from its TMDb details.
+
+        For a movie the details also hold the IMDb ID, kept on the item as ``_details_imdb_id`` so
+        the IMDb filter does not fetch the same details again.
+
+        Args:
+            item: Raw TMDb discover result.
+            media_type: 'movie' or 'tv'.
+
+        Returns:
+            Upper-case codes (origin, else production countries; ``[]`` when TMDb has none), or None
+            when the details could not be read.
+        """
+        tmdb_id = item['id']
+        url = f"{self.tmdb_api_url}/{media_type}/{tmdb_id}?api_key={self.api_key}"
+        try:
+            session = await self._get_session()
+            async with session.get(url, timeout=REQUEST_TIMEOUT) as response:
+                if response.status not in HTTP_OK:
+                    self.logger.debug("Details for %s %s returned HTTP %s", media_type, tmdb_id, response.status)
+                    return None
+                data = await response.json()
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
+            # The error text can carry the request URL with the API key: log its type only.
+            self.logger.debug("Failed to fetch details for %s %s: %s", media_type, tmdb_id, type(e).__name__)
+            return None
+        if not isinstance(data, dict):
+            return None
+        if media_type == 'movie':
+            item['_details_imdb_id'] = data.get('imdb_id')
+        return (normalize_country_codes(data.get('origin_country'))
+                or normalize_country_codes(data.get('production_countries')))
 
     async def _get_imdb_id(self, tmdb_id: int, media_type: str) -> Optional[str]:
         """
@@ -262,7 +331,7 @@ class TMDbDiscover:
                     data = await response.json()
                     return data.get('imdb_id')
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-            self.logger.debug("Failed to fetch IMDB ID for %s %s: %s", media_type, tmdb_id, e)
+            self.logger.debug("Failed to fetch IMDB ID for %s %s: %s", media_type, tmdb_id, type(e).__name__)
         return None
 
     def _check_imdb_filter(
@@ -443,6 +512,11 @@ class TMDbDiscover:
             if keyword_ids:
                 params['without_keywords'] = ','.join(dict.fromkeys(keyword_ids))
 
+        included_countries = normalize_country_codes(filters.get('with_origin_country'))
+        if included_countries:
+            # Pipe means OR: a title from any of these countries.
+            params['with_origin_country'] = '|'.join(included_countries)
+
         watch_region = filters.get('watch_region')
         if isinstance(watch_region, str):
             region = watch_region.strip()
@@ -554,7 +628,7 @@ class TMDbDiscover:
                 else:
                     self.logger.error(f"Error fetching genres: {response.status}")
         except aiohttp.ClientError as e:
-            self.logger.error(f"HTTP error fetching genres: {str(e)}")
+            self.logger.error(f"HTTP error fetching genres: {type(e).__name__}")
 
         return []
 
@@ -592,9 +666,35 @@ class TMDbDiscover:
                 else:
                     self.logger.error(f"Error fetching languages: {response.status}")
         except aiohttp.ClientError as e:
-            self.logger.error(f"HTTP error fetching languages: {str(e)}")
+            self.logger.error(f"HTTP error fetching languages: {type(e).__name__}")
 
         return []
+
+    async def get_countries(self) -> List[Dict[str, Any]]:
+        """
+        Get every country TMDb knows, for the country-of-origin job filters.
+
+        Returns:
+            Country dicts with iso_3166_1 and english_name keys, sorted by English name; [] on error.
+        """
+        url = f"{self.tmdb_api_url}/configuration/countries?api_key={self.api_key}"
+        try:
+            session = await self._get_session()
+            async with session.get(url, timeout=REQUEST_TIMEOUT) as response:
+                if response.status not in HTTP_OK:
+                    self.logger.error("Error fetching countries: HTTP %s", response.status)
+                    return []
+                data = await response.json()
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
+            self.logger.error("Error fetching countries: %s", type(e).__name__)
+            return []
+        if not isinstance(data, list):
+            self.logger.error("Error fetching countries: unexpected response")
+            return []
+        countries = [{'iso_3166_1': c['iso_3166_1'].upper(), 'english_name': c.get('english_name') or c['iso_3166_1']}
+                     for c in data
+                     if isinstance(c, dict) and isinstance(c.get('iso_3166_1'), str)]
+        return sorted(countries, key=lambda c: c['english_name'])
 
     async def get_watch_regions(self) -> List[Dict[str, Any]]:
         """
@@ -614,7 +714,7 @@ class TMDbDiscover:
                 else:
                     self.logger.error(f"Error fetching watch regions: {response.status}")
         except aiohttp.ClientError as e:
-            self.logger.error(f"HTTP error fetching watch regions: {str(e)}")
+            self.logger.error(f"HTTP error fetching watch regions: {type(e).__name__}")
 
         return []
 
@@ -642,6 +742,6 @@ class TMDbDiscover:
                 else:
                     self.logger.error(f"Error fetching streaming providers: {response.status}")
         except aiohttp.ClientError as e:
-            self.logger.error(f"HTTP error fetching streaming providers: {str(e)}")
+            self.logger.error(f"HTTP error fetching streaming providers: {type(e).__name__}")
 
         return []

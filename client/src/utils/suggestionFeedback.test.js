@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { FEEDBACK_OPTIONS, SEEN_OPTIONS, loadSeenRatingMode, ratedSeenOption, saveSeenFeedback, visibleFeedbackOptions } from './suggestionFeedback.js';
+import {
+  FEEDBACK_OPTIONS,
+  SEEN_OPTIONS,
+  WATCHING_ELSEWHERE_OPTION,
+  loadSeenRatingMode,
+  ratedSeenOption,
+  saveSeenFeedback,
+  saveWatchingElsewhereFeedback,
+  visibleFeedbackOptions,
+} from './suggestionFeedback.js';
 
 test('every rating offered on a card records a watched or seen verdict', () => {
   assert.deepEqual(
@@ -68,6 +77,24 @@ test('trakt details are sent only when given', async () => {
   assert.deepEqual([calls[2].feedback, calls[2].rating, calls[2].mark_watched], ['already_seen', null, true]);
 });
 
+test('saveWatchingElsewhereFeedback records provider reason without Trakt fields', async () => {
+  const calls = [];
+  const http = { put: (url, body) => { calls.push({ url, body }); return Promise.resolve(); } };
+
+  await saveWatchingElsewhereFeedback(http, 9, { title: 'Spirited Away', release_date: '2001-07-20' });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, '/api/automation/requests/workflow/9/feedback');
+  assert.equal(calls[0].body.feedback, WATCHING_ELSEWHERE_OPTION.feedback);
+  assert.equal(calls[0].body.reason_type, 'provider');
+  assert.equal(calls[0].body.reason_text, WATCHING_ELSEWHERE_OPTION.label);
+  assert.equal(calls[0].body.title, 'Spirited Away');
+  assert.equal(calls[0].body.year, 2001);
+  assert.equal('rating' in calls[0].body, false);
+  assert.equal('mark_watched' in calls[0].body, false);
+  assert.ok(FEEDBACK_OPTIONS.some(option => option.value === 'watching_elsewhere'));
+});
+
 test('the star picker is used only when the server says the rating reaches Trakt', async () => {
   const reply = data => ({ get: () => Promise.resolve({ data }) });
   assert.equal(await loadSeenRatingMode(reply({ sync_seen_feedback: true })), true);
@@ -79,7 +106,7 @@ test('the star picker is used only when the server says the rating reaches Trakt
 test('the details modal offers the answers the server accepts, with the primary three up front', () => {
   assert.deepEqual(
     FEEDBACK_OPTIONS.map(option => option.value).sort(),
-    ['already_seen', 'interested', 'not_interested', 'save_for_later', 'seen_disliked', 'seen_liked', 'too_similar'],
+    ['already_seen', 'interested', 'not_interested', 'save_for_later', 'seen_disliked', 'seen_liked', 'too_similar', 'watching_elsewhere'],
   );
   assert.deepEqual(visibleFeedbackOptions(false).map(option => option.value), ['interested', 'not_interested', 'already_seen']);
   assert.equal(visibleFeedbackOptions(true).length, FEEDBACK_OPTIONS.length);

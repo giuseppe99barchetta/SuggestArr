@@ -15,6 +15,7 @@ from api_service.jobs.job_manager import JobManager
 from api_service.jobs.list_import_automation import ListImportAutomation, execute_list_import_job, validate_list_job
 from api_service.services.public_lists import PublicListError, build_list_client
 from api_service.services.config_service import ConfigService
+from api_service.services.filter_normalization import validate_country_codes
 from api_service.services.llm.llm_service import MAX_JOB_CONTEXT_CHARS
 from api_service.db.list_import_repository import ListImportRepository, public_import_state
 from api_service.db.recap_repository import watch_provider
@@ -73,19 +74,26 @@ def _localize_preview(items):
 
 
 def _validate_request_limits(data):
-    """Normalise the optional rolling per-user automation guardrail."""
+    """Normalise the optional per-user automation guardrails."""
+    def whole(value):
+        # int() alone would turn true into 1 and -0.5 into 0; only whole numbers or their strings pass.
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
+            raise ValueError
+        return int(value)
+
     try:
-        if 'max_requests_per_user' in data:
-            data['max_requests_per_user'] = int(data['max_requests_per_user'])
-            if not 0 <= data['max_requests_per_user'] <= 1000:
-                raise ValueError
+        for field in ('max_requests_per_user', 'max_pending_approvals_per_user'):
+            if field in data:
+                data[field] = whole(data[field])
+                if not 0 <= data[field] <= 1000:
+                    raise ValueError
         if 'request_limit_window_hours' in data:
-            data['request_limit_window_hours'] = int(data['request_limit_window_hours'])
+            data['request_limit_window_hours'] = whole(data['request_limit_window_hours'])
             if not 1 <= data['request_limit_window_hours'] <= 24 * 365:
                 raise ValueError
     except (TypeError, ValueError):
         raise ValueError(
-            'max_requests_per_user must be between 0 and 1000 and '
+            'max_requests_per_user and max_pending_approvals_per_user must be between 0 and 1000 and '
             'request_limit_window_hours must be between 1 and 8760'
         )
 
@@ -244,6 +252,26 @@ def verify_public_list():
         return jsonify({'status': 'error', 'message': 'Could not verify the public list.'}), 502
 
 
+COUNTRY_FILTER_KEYS = ('with_origin_country', 'without_origin_country')
+
+
+def _validate_country_filters(filters):
+    """Check a job's filters object and normalise its country-of-origin lists in place.
+
+    :param filters: The ``filters`` value sent by the client.
+    :return: A fixed error message, or ``None`` when the filters are valid.
+    """
+    if not isinstance(filters, dict):
+        return 'filters must be an object'
+    for key in COUNTRY_FILTER_KEYS:
+        if key in filters:
+            try:
+                filters[key] = validate_country_codes(filters[key], key)
+            except ValueError:
+                return f'{key} must be a list of two-letter country codes'
+    return None
+
+
 def _list_import_config(data):
     if not isinstance(data, dict):
         raise PublicListError('List settings must be an object.')
@@ -252,6 +280,9 @@ def _list_import_config(data):
     config.setdefault('delivery_mode', 'inherit')
     config.setdefault('seer_identity_mode', 'technical_user')
     validate_list_job(config)
+    country_error = _validate_country_filters(config['filters'])
+    if country_error:
+        raise PublicListError(country_error)
     if config['media_type'] not in ('movie', 'tv', 'both'):
         raise PublicListError('Select movies, TV shows or both.')
     if config['delivery_mode'] not in ('inherit', 'automatic', 'manual'):
@@ -461,7 +492,8 @@ def _decide_suggestions(approve, blacklist=False):
     db = JobRepository().db
     scope = request_scope.suggestion_scope(db, g.current_user, load_env_vars())
     changed = db.decide_suggestions(ids, scope.owner_id, int(g.current_user['id']), approve, blacklist,
-                                    include_unassigned=scope.include_unassigned)
+                                    include_unassigned=scope.include_unassigned,
+                                    is_admin=g.current_user.get('role') == 'admin')
     return jsonify({'status': 'success', 'updated': changed}), 200
 
 
@@ -545,6 +577,9 @@ def create_job():
                 'status': 'error',
                 'message': f'Missing required fields: {", ".join(missing)}'
             }), 400
+        country_error = _validate_country_filters(data['filters'])
+        if country_error:
+            return jsonify({'status': 'error', 'message': country_error}), 400
 
         # Set default job_type
         job_type = data.get('job_type', 'discover')
@@ -670,6 +705,11 @@ def update_job(job_id: int):
             user_id = int(current_user['id'])
             if existing.get('owner_id') != user_id:
                 return jsonify({'status': 'error', 'message': 'Insufficient permissions'}), 403
+
+        if 'filters' in data:
+            country_error = _validate_country_filters(data['filters'])
+            if country_error:
+                return jsonify({'status': 'error', 'message': country_error}), 400
 
         # Validate job_type if provided
         job_type = data.get('job_type', existing.get('job_type', 'discover'))
@@ -1257,6 +1297,29 @@ def search_keywords():
         return jsonify({'status': 'error', 'message': 'An internal error occurred'}), 500
 
 
+@jobs_bp.route('/countries', methods=['GET'])
+def get_countries():
+    """
+    Get every country TMDb knows, for the country-of-origin job filters.
+
+    Returns:
+        JSON list of countries with iso_3166_1 and english_name, sorted by name.
+    """
+    try:
+        from api_service.services.tmdb.tmdb_discover import TMDbDiscover
+
+        api_key = load_env_vars().get('TMDB_API_KEY', '')
+
+        async def fetch_countries():
+            async with TMDbDiscover(api_key) as tmdb:
+                return await tmdb.get_countries()
+
+        return jsonify({'status': 'success', 'countries': run_async(fetch_countries())}), 200
+    except Exception as exc:
+        logger.error("Error retrieving countries: %s", type(exc).__name__)
+        return jsonify({'status': 'error', 'message': 'An internal error occurred'}), 500
+
+
 @jobs_bp.route('/watch-regions', methods=['GET'])
 def get_watch_regions():
     """
@@ -1496,11 +1559,15 @@ def test_llm_connection():
     """
     Test the LLM connection by making a real API call with the provided configuration.
 
-    Accepts OPENAI_API_KEY, OPENAI_BASE_URL, and LLM_MODEL in the request body.
+    Accepts OPENAI_API_KEY, OPENAI_BASE_URL and LLM_MODEL in the request body, plus the
+    generation settings LLM_TEMPERATURE, LLM_REASONING_EFFORT and LLM_REASONING_EFFORT_ANY_PROVIDER,
+    which are sent the way a recommendation job sends them, so a provider that rejects them fails here.
     Returns success or a descriptive error message.
     """
     try:
+        import httpx2 as httpx
         from openai import OpenAI
+        from api_service.services.llm.llm_service import _LLM_TIMEOUT_SECONDS, _resolve_generation_settings
 
         data = request.get_json() or {}
         api_key = (data.get('OPENAI_API_KEY') or '').strip()
@@ -1514,11 +1581,19 @@ def test_llm_connection():
             else:
                 return jsonify({'status': 'error', 'message': 'API Key is required for cloud providers.'}), 400
 
-        client_kwargs = {'api_key': api_key}
+        # The request holds the only web worker, so keep it short; connect keeps the SDK's 5 s.
+        client_kwargs = {'api_key': api_key, 'timeout': httpx.Timeout(_LLM_TIMEOUT_SECONDS, connect=5.0)}
         if base_url:
             client_kwargs['base_url'] = base_url
 
         client = OpenAI(**client_kwargs)
+        settings = _resolve_generation_settings({
+            'OPENAI_BASE_URL': base_url or '',
+            'LLM_TEMPERATURE': data.get('LLM_TEMPERATURE', 'legacy'),
+            'LLM_REASONING_EFFORT': data.get('LLM_REASONING_EFFORT') or '',
+            'LLM_REASONING_EFFORT_ANY_PROVIDER': data.get('LLM_REASONING_EFFORT_ANY_PROVIDER') is True,
+        }, model, legacy_temperature=0.7)
+        generation = {key: value for key, value in settings.items() if value is not None}
 
         # Make a minimal completion to verify the connection and credentials.
         # max_completion_tokens is used instead of the deprecated max_tokens to
@@ -1529,6 +1604,7 @@ def test_llm_connection():
             model=model,
             messages=[{'role': 'user', 'content': 'Hi'}],
             max_completion_tokens=16,
+            **generation,
         )
 
         return jsonify({'status': 'success', 'message': 'Connection successful!'}), 200

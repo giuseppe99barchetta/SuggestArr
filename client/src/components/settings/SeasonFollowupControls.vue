@@ -29,9 +29,13 @@ export default {
         const { data } = await runSeasonFollowup();
         const r = data.result;
         if (r.status !== 'ok') {
-          this.summary = r.status === 'disabled' ? 'Follow-up is disabled.' : 'Media server or request backend is not configured.';
+          const reasons = {
+            exclude_tag_needs_sonarr: 'The exclude tag needs Sonarr set up in Connections.',
+            invalid_exclude_tag: 'The exclude tag is not a valid Sonarr tag.',
+          };
+          this.summary = r.status === 'disabled' ? 'Follow-up is disabled.' : (reasons[r.reason] || 'Media server or request backend is not configured.');
         } else {
-          this.summary = `Shows checked: ${r.shows}. Seasons requested: ${r.requested}. Skipped: ${r.skipped}. Errors: ${r.errors}.${r.truncated ? ' Watch history was truncated; older plays may be missed.' : ''}`;
+          this.summary = `Shows checked: ${r.shows}. Seasons requested: ${r.requested}. Skipped: ${r.skipped}.${r.excluded != null ? ` Excluded by tag: ${r.excluded}.` : ''} Errors: ${r.errors}.${r.truncated ? ' Watch history was truncated; older plays may be missed.' : ''}`;
           if (r.errors) this.$toast.error('Follow-up finished with errors. See the server log.');
           else this.$toast.success('Season follow-up complete.');
         }

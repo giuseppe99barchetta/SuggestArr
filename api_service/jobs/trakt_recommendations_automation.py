@@ -216,6 +216,8 @@ class TraktRecommendationsAutomation:
             filter_release_year_to=filter_release_year_to,
             filter_genres_include=normalized_filters.get("genres"),
             filter_keywords_exclude=job_filters.get("without_keywords"),
+            filter_countries_include=job_filters.get("with_origin_country"),
+            filter_countries_exclude=job_filters.get("without_origin_country"),
         )
 
     async def _load_existing_content(self) -> Dict[str, set[str]]:
@@ -399,7 +401,7 @@ class TraktRecommendationsAutomation:
             self.logger.debug("Skipping %s: TMDb details unavailable", item.get("title"))
             return None
 
-        filter_result = self.tmdb_client._apply_filters(details, media_type)
+        filter_result = self.tmdb_client._apply_filters(details, media_type, complete_details=True)
         if not filter_result["passed"]:
             return None
 
@@ -479,6 +481,8 @@ class TraktRecommendationsAutomation:
             "release_date": data.get("release_date") or data.get("first_air_date"),
             "first_air_date": data.get("first_air_date"),
             "original_language": data.get("original_language"),
+            "origin_country": data.get("origin_country") or [],
+            "production_countries": data.get("production_countries") or [],
             "poster_path": tmdb_image_url(data.get("poster_path"), "w500"),
             "backdrop_path": tmdb_image_url(data.get("backdrop_path"), "w1280"),
             "overview": data.get("overview"),

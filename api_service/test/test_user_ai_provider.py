@@ -169,3 +169,71 @@ def test_a_non_admin_personal_address_is_connected_to_only_through_the_public_on
     save_personal(db, admin, api_key='k', base_url='http://127.0.0.1:11434/v1')
     assert not isinstance(llm_service.get_llm_client(admin)._client._transport, PublicOnlyTransport)  # the LAN is allowed
     assert not isinstance(llm_service.get_llm_client(None)._client._transport, PublicOnlyTransport)  # the shared provider
+
+
+def test_a_personal_provider_decides_about_reasoning_effort_itself(db):
+    shared = {**SHARED, 'LLM_REASONING_EFFORT': 'medium', 'LLM_REASONING_EFFORT_ANY_PROVIDER': True}
+    with patch.object(llm_service.ConfigService, 'get_runtime_config', return_value=shared):
+        user = make_user(db, 'kim', can_manage_ai=1)
+        # saved before the fields existed: shared level, automatic rule, the admin switch does not apply
+        save_personal(db, user, api_key='k', base_url=PUBLIC)
+        config = llm_service.llm_runtime_config(user)
+        assert config['LLM_REASONING_EFFORT'] == 'medium' and config['LLM_REASONING_EFFORT_ANY_PROVIDER'] is False
+        assert llm_service.resolve_reasoning_effort(config, 'qwen') is None
+        save_personal(db, user, api_key='k', base_url=PUBLIC, reasoning_effort='LOW', reasoning_effort_any_provider=True)
+        config = llm_service.llm_runtime_config(user)
+        assert llm_service.resolve_reasoning_effort(config, 'qwen') == 'low'
+        save_personal(db, user, api_key='k', base_url=PUBLIC, reasoning_effort='bogus', reasoning_effort_any_provider='yes')
+        config = llm_service.llm_runtime_config(user)
+        assert (config['LLM_REASONING_EFFORT'], config['LLM_REASONING_EFFORT_ANY_PROVIDER']) == ('medium', False)
+
+
+def test_reasoning_settings_are_saved_returned_and_validated(db, shared_config):
+    user = make_user(db, 'lou', can_manage_ai=1)
+    assert call(db, user, 'post', {'openai_api_key': 'sk-1', 'reasoning_effort': 'High',
+                                   'reasoning_effort_any_provider': True}).status_code == 200
+    shown = call(db, user, 'get').get_json()
+    assert (shown['reasoning_effort'], shown['reasoning_effort_any_provider']) == ('high', True)
+    for body in ({'reasoning_effort': 'max'}, {'reasoning_effort': 3}, {'reasoning_effort': None},
+                 {'reasoning_effort_any_provider': 'true'}):
+        assert call(db, user, 'post', {'openai_api_key': 'sk-1', **body}).status_code == 400
+    # the edit-the-model path keeps the key and resets the fields left out to their defaults
+    assert call(db, user, 'post', {'llm_model': 'm2'}).status_code == 200
+    shown = call(db, user, 'get').get_json()
+    assert (shown['reasoning_effort'], shown['reasoning_effort_any_provider']) == ('', False)
+
+
+def test_ai_search_reads_the_provider_once_per_call(db):
+    """A provider removed mid-call cannot mix the shared settings with the personal address."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    # Every read returns a different provider, so any second read inside one call would show.
+    reads = []
+    providers = [
+        {'OPENAI_API_KEY': 'first', 'LLM_MODEL': 'first-model', 'LLM_REASONING_EFFORT': 'low',
+         'LLM_REASONING_EFFORT_ANY_PROVIDER': True, 'OPENAI_BASE_URL': PUBLIC, 'LLM_MAX_RETRIES': 0},
+        {'OPENAI_API_KEY': 'second', 'LLM_MODEL': 'second-model', 'LLM_REASONING_EFFORT': 'medium',
+         'LLM_REASONING_EFFORT_ANY_PROVIDER': True, 'OPENAI_BASE_URL': PUBLIC, 'LLM_MAX_RETRIES': 0},
+        {'OPENAI_API_KEY': 'third', 'LLM_MODEL': 'third-model', 'LLM_REASONING_EFFORT': 'high',
+         'LLM_REASONING_EFFORT_ANY_PROVIDER': False, 'OPENAI_BASE_URL': PUBLIC, 'LLM_MAX_RETRIES': 0},
+    ]
+
+    def runtime(user_id=None):
+        reads.append(user_id)
+        return dict(providers[min(len(reads), 3) - 1])
+
+    fake = MagicMock()
+    fake.chat.completions.create = AsyncMock(side_effect=RuntimeError('stop after the request is built'))
+    with patch.object(llm_service, 'llm_runtime_config', side_effect=runtime), \
+            patch.object(llm_service, 'get_llm_client', return_value=fake) as client:
+        for search in (lambda: llm_service.interpret_search_query('q', [], user_id=7),
+                       lambda: llm_service.generate_search_result_rationales('q', 'movie', {}, [{'title': 'T'}], user_id=7)):
+            try:
+                asyncio.run(search())
+            except Exception:
+                pass
+    assert reads == [7, 7]  # one read per call
+    assert [c.kwargs['config']['OPENAI_API_KEY'] for c in client.call_args_list] == ['first', 'second']
+    sent = [(k['model'], k.get('reasoning_effort')) for k in
+            (c.kwargs for c in fake.chat.completions.create.call_args_list)]
+    assert sent == [('first-model', 'low'), ('second-model', 'medium')]

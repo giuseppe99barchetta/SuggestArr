@@ -150,3 +150,27 @@ def test_import_does_not_carry_legacy_login_credentials_to_new_seer():
         }, 'settings': {'SEER_USER_PSW': '***'}})
         assert save.call_args.args[0]['SEER_USER_NAME'] == ''
         assert save.call_args.args[0]['SEER_USER_PSW'] == ''
+
+
+def test_a_saved_ai_key_is_not_carried_to_a_different_address():
+    saved = {'OPENAI_BASE_URL': 'http://gateway:4000/v1', 'OPENAI_API_KEY': 'gw-key'}
+    # redacted or omitted key with a new address: cleared, never reused at the new destination
+    for incoming in ({'OPENAI_BASE_URL': 'http://other:4000/v1', 'OPENAI_API_KEY': '***'},
+                     {'OPENAI_BASE_URL': ''}):
+        assert bind_flat_credentials(incoming, saved)['OPENAI_API_KEY'] == ''
+    # same address (trailing slash only) keeps the redacted placeholder for the usual merge
+    assert bind_flat_credentials({'OPENAI_BASE_URL': 'http://gateway:4000/v1/', 'OPENAI_API_KEY': '***'},
+                                 saved)['OPENAI_API_KEY'] == '***'
+    # an explicit new key is kept
+    assert bind_flat_credentials({'OPENAI_BASE_URL': '', 'OPENAI_API_KEY': 'sk-new'}, saved)['OPENAI_API_KEY'] == 'sk-new'
+    # nothing about the AI address in the request: untouched
+    assert 'OPENAI_API_KEY' not in bind_flat_credentials({'LOG_LEVEL': 'INFO'}, saved)
+
+
+def test_an_imported_ai_address_does_not_inherit_the_saved_key():
+    from api_service.services.config_secrets import merge_integration_config
+    saved = {'api_key': 'gw-key', 'base_url': 'http://gateway:4000/v1', 'model': 'm'}
+    moved = merge_integration_config('openai', {'api_key': '***', 'base_url': 'http://other:4000/v1'}, saved)
+    assert moved['api_key'] == '' and moved['base_url'] == 'http://other:4000/v1'
+    same = merge_integration_config('openai', {'api_key': '***', 'base_url': 'http://gateway:4000/v1'}, saved)
+    assert same['api_key'] == 'gw-key'

@@ -147,6 +147,7 @@ def load_env_vars(force_reload: bool = False):
         resolved_config = {key: config_data.get(key, default_value()) for key, default_value in get_default_values().items()}
         # Parse JSON string fields
         resolved_config = _parse_json_fields(resolved_config)
+        resolved_config = _normalize_llm_settings(resolved_config)
         resolved_config = merge_db_integrations_into_flat(resolved_config)
         # Configs created before the setup flag existed are complete when their required values are.
         if 'SETUP_COMPLETED' not in config_data:
@@ -236,6 +237,10 @@ def get_default_values():
         # Preserve per-flow historic values unless the user explicitly overrides or unsets them.
         'LLM_TEMPERATURE': lambda: 'legacy',
         'LLM_REASONING_EFFORT': lambda: '',
+        # Send LLM_REASONING_EFFORT to any OpenAI-compatible provider, not only known OpenAI models.
+        'LLM_REASONING_EFFORT_ANY_PROVIDER': lambda: False,
+        # Per-request timeout, in seconds, of the LLM calls made by recommendation jobs.
+        'LLM_TIMEOUT_SECONDS': lambda: 120,
         'SEARXNG_BASE_URL': lambda: '',
         'TRAKT_CLIENT_ID': lambda: '',
         'TRAKT_CLIENT_SECRET': lambda: '',
@@ -244,6 +249,7 @@ def get_default_values():
         'TRAKT_EXPIRES_AT': lambda: None,
         'TRAKT_SYNC_SEEN_FEEDBACK': lambda: False,
         'SIMKL_CLIENT_ID': lambda: '',
+        'FLOPPY_URL': lambda: '',
         'CACHE_TTL': lambda: 24,
         'MAX_CACHE_SIZE': lambda: 100,
         'API_TIMEOUT': lambda: 30,
@@ -261,6 +267,7 @@ def get_default_values():
         'SEASON_FOLLOWUP_EPISODES_BEFORE_END': lambda: 2,
         'SEASON_FOLLOWUP_WINDOW_DAYS': lambda: 180,
         'SEASON_FOLLOWUP_ONLY_SUGGESTARR': lambda: False,
+        'SEASON_FOLLOWUP_EXCLUDE_TAG': lambda: '',
         # Database connection pool settings
         'DB_MIN_CONNECTIONS': lambda: '2',
         'DB_MAX_CONNECTIONS': lambda: '10',
@@ -316,6 +323,69 @@ def validate_season_followup_settings(config_data):
     days = config_data.get('SEASON_FOLLOWUP_WINDOW_DAYS', 180)
     if type(days) is not int or not 1 <= days <= 3650:
         raise ValueError('SEASON_FOLLOWUP_WINDOW_DAYS must be an integer between 1 and 3650')
+    season_followup_exclude_label(config_data.get('SEASON_FOLLOWUP_EXCLUDE_TAG', ''))
+
+
+LLM_TIMEOUT_RANGE = (30, 600)
+
+
+def _llm_timeout_valid(value):
+    """Return whether ``value`` is an allowed ``LLM_TIMEOUT_SECONDS`` (an int, bools excluded)."""
+    return type(value) is int and LLM_TIMEOUT_RANGE[0] <= value <= LLM_TIMEOUT_RANGE[1]
+
+
+def validate_llm_settings(config_data):
+    """Reject invalid LLM reasoning-effort switch and job timeout values.
+
+    :param config_data: Settings being saved or imported; missing keys are not checked.
+    :raises ValueError: With a user-facing message when a value is invalid.
+    """
+    if not isinstance(config_data.get('LLM_REASONING_EFFORT_ANY_PROVIDER', False), bool):
+        raise ValueError('LLM_REASONING_EFFORT_ANY_PROVIDER must be a boolean')
+    if not _llm_timeout_valid(config_data.get('LLM_TIMEOUT_SECONDS', 120)):
+        low, high = LLM_TIMEOUT_RANGE
+        raise ValueError(f'LLM_TIMEOUT_SECONDS must be an integer between {low} and {high}')
+
+
+def _normalize_llm_settings(config_data):
+    """Replace hand-edited invalid LLM settings in config.yaml by their defaults.
+
+    The save path validates the merged config, so without this a bad value typed into config.yaml
+    would block every later save, including unrelated sections and imports that omit the key.
+
+    :param config_data: Loaded configuration, changed in place.
+    :return: The same dict.
+    """
+    if not isinstance(config_data.get('LLM_REASONING_EFFORT_ANY_PROVIDER'), bool):
+        logger.warning('Invalid LLM_REASONING_EFFORT_ANY_PROVIDER=%r in config.yaml; using false.',
+                       config_data.get('LLM_REASONING_EFFORT_ANY_PROVIDER'))
+        config_data['LLM_REASONING_EFFORT_ANY_PROVIDER'] = False
+    if not _llm_timeout_valid(config_data.get('LLM_TIMEOUT_SECONDS')):
+        logger.warning('Invalid LLM_TIMEOUT_SECONDS=%r in config.yaml; using 120.',
+                       config_data.get('LLM_TIMEOUT_SECONDS'))
+        config_data['LLM_TIMEOUT_SECONDS'] = 120
+    return config_data
+
+
+def season_followup_exclude_label(value):
+    """Return the Sonarr tag label the season follow-up skips, or '' when the setting is off.
+
+    Shared by settings validation and the job, since config.yaml can also be edited by hand.
+
+    :param value: Raw ``SEASON_FOLLOWUP_EXCLUDE_TAG`` value; None or '' means off.
+    :return: The normalized tag label (``No_Prefetch`` -> ``no-prefetch``).
+    :raises ValueError: When the value is not a string, is too long, or has no letter or digit.
+    """
+    from api_service.services.arr.arr_client import arr_tag_label  # avoid an import cycle
+
+    if value is None or value == '':
+        return ''
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError('SEASON_FOLLOWUP_EXCLUDE_TAG must be text of at most 64 characters')
+    label = arr_tag_label(value)
+    if not label:
+        raise ValueError('SEASON_FOLLOWUP_EXCLUDE_TAG must contain a letter or a digit')
+    return label
 
 REQUEST_BACKENDS = ('seer', 'arr', 'both')
 # Keys whose change can invalidate the active request backend's prerequisites.
@@ -398,12 +468,13 @@ def save_env_vars(config_data):
     """
     validate_seer_expiry_settings(config_data)
     validate_season_followup_settings(config_data)
+    validate_llm_settings(config_data)
     # Keys missing from the payload are stored as their defaults, so validate that effective view.
     validate_request_backend({**get_config_values(), **config_data}, load_env_vars())
     from api_service.utils.ssrf_guard import normalize_base_url
     config_data = dict(config_data)
     for key in ('PLEX_API_URL', 'JELLYFIN_API_URL', 'SEER_API_URL', 'JELLYFIN_EXTERNAL_URL', 'SEER_EXTERNAL_URL',
-                'RADARR_API_URL', 'SONARR_API_URL'):
+                'RADARR_API_URL', 'SONARR_API_URL', 'FLOPPY_URL'):
         if config_data.get(key):
             config_data[key] = normalize_base_url(config_data[key])
     logger.debug("Saving environment variables to config.yaml")
@@ -471,7 +542,7 @@ def get_config_sections():
                     'SEER_SESSION_TOKEN', 'SEER_ANIME_PROFILE_CONFIG', 'SEER_REQUEST_DELAY',
                     'TRAKT_CLIENT_ID', 'TRAKT_CLIENT_SECRET', 'TRAKT_ACCESS_TOKEN',
                     'TRAKT_REFRESH_TOKEN', 'TRAKT_EXPIRES_AT', 'TRAKT_SYNC_SEEN_FEEDBACK',
-                    'SIMKL_CLIENT_ID', 'RADARR_API_URL', 'RADARR_TOKEN', 'SONARR_API_URL', 'SONARR_TOKEN',
+                    'SIMKL_CLIENT_ID', 'FLOPPY_URL', 'RADARR_API_URL', 'RADARR_TOKEN', 'SONARR_API_URL', 'SONARR_TOKEN',
                     'REQUEST_BACKEND', 'ARR_PROFILE_CONFIG', 'ARR_TAG_BY_USER',
                     'SELECTED_USERS'],
         'database': ['DB_TYPE', 'DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME',
@@ -494,8 +565,10 @@ def get_config_sections():
                      'REPLACE_REJECTED_REQUESTS',
                      'SEASON_FOLLOWUP_ENABLED', 'SEASON_FOLLOWUP_EPISODES_BEFORE_END',
                      'SEASON_FOLLOWUP_WINDOW_DAYS', 'SEASON_FOLLOWUP_ONLY_SUGGESTARR',
+                     'SEASON_FOLLOWUP_EXCLUDE_TAG',
                      'OPENAI_API_KEY', 'OPENAI_BASE_URL',
-                     'LLM_MODEL', 'LLM_TEMPERATURE', 'LLM_REASONING_EFFORT', 'SEARXNG_BASE_URL',
+                     'LLM_MODEL', 'LLM_TEMPERATURE', 'LLM_REASONING_EFFORT', 'LLM_REASONING_EFFORT_ANY_PROVIDER',
+                     'LLM_TIMEOUT_SECONDS', 'SEARXNG_BASE_URL',
                      'SUBPATH', 'ALLOW_REGISTRATION', 'REGISTRATION_DEFAULT_TABS',
                      'AUTH_MODE', 'AUTH_TRUSTED_CIDRS', 'AUTH_TRUSTED_PROXY_CIDRS', 'AUTH_BYPASS_USERNAME',
                      'AUTH_TRUSTED_HEADER', 'AUTH_TRUSTED_HEADER_AUTO_CREATE']

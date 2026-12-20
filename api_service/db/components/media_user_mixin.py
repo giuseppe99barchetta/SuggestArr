@@ -124,7 +124,7 @@ class MediaUserMixin:
         )
         child_tables = (
             "trakt_account_links", "trakt_sources", "simkl_account_links",
-            "simkl_sources", "watched_media",
+            "simkl_sources", "floppy_account_links", "watched_media",
         )
         with self.get_connection() as conn:
             cursor = conn.cursor()

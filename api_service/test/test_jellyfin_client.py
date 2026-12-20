@@ -740,3 +740,28 @@ class TestInitExistingContent(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestRotationPool(unittest.IsolatedAsyncioTestCase):
+    """AI history rotation needs a wider pool than max_content to draw from."""
+
+    async def _run(self, rotate, max_content=10, total=150):
+        client = _make_client(libraries=[{'id': 'lib1', 'name': 'Movies'}], max_content=max_content)
+        client.rotate_history = rotate
+        items = [{'Type': 'Movie', 'Name': f'M{i}', 'ProviderIds': {}} for i in range(total)]
+        session = _mock_session(_mock_response(200, {'Items': items}))
+        with patch.object(client, '_get_session', AsyncMock(return_value=session)):
+            result = await client.get_recent_items({'id': 'user1', 'name': 'Alice'})
+        return result['Movies'], session.get.call_args.kwargs['params']['Limit']
+
+    async def test_without_rotation_keeps_only_max_content(self):
+        movies, limit = await self._run(False)
+        self.assertEqual((len(movies), limit), (10, 100))
+
+    async def test_rotation_keeps_a_wider_pool_without_a_bigger_request(self):
+        movies, limit = await self._run(True)
+        self.assertEqual((len(movies), limit), (100, 100))
+
+    async def test_rotation_pool_is_capped(self):
+        movies, limit = await self._run(True, max_content=80, total=500)
+        self.assertEqual((len(movies), limit), (200, 400))

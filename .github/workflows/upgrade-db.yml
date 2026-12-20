@@ -1,0 +1,49 @@
+name: Upgrade DB check
+permissions:
+  contents: read
+
+# Latest stable release creates the schema, dirty rows are inserted, this branch starts on top of them.
+# See tools/upgrade_check.sh (runnable locally).
+on:
+  pull_request:
+    branches: [main]
+    paths: &paths
+      - 'api_service/db/**'
+      - 'api_service/requirements.txt'
+      - 'tools/upgrade_check*'
+      - '.github/workflows/upgrade-db.yml'
+  push:
+    branches: [nightly]
+    paths: *paths
+
+jobs:
+  upgrade:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: SQLite, db: sqlite}
+          - {name: Postgres 17, db: postgres, image: 'postgres:17', port: 5432, user: postgres}
+          - {name: MySQL 8, db: mysql, image: 'mysql:8', port: 3306, user: root}
+          - {name: MariaDB 11, db: mysql, image: 'mariadb:11', port: 3306, user: root}
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: ${{ matrix.port }}
+      DB_USER: ${{ matrix.user }}
+      DB_PASSWORD: sa
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0  # the latest stable tag is the "old" version
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Start the database
+        if: matrix.image
+        run: |
+          docker run -d --name db -p ${{ matrix.port }}:${{ matrix.port }} \
+            -e POSTGRES_PASSWORD=sa -e MYSQL_ROOT_PASSWORD=sa -e MARIADB_ROOT_PASSWORD=sa ${{ matrix.image }}
+      - name: Upgrade from the latest release
+        run: tools/upgrade_check.sh ${{ matrix.db }}

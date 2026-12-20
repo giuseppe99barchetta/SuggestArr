@@ -19,7 +19,7 @@
         </div>
       </section>
 
-      <section v-if="showSection('omdb') || showSection('trakt') || showSection('simkl') || (!wizardMode && showSection('mdblist')) || (!wizardMode && requestBackend === 'seer')" :class="wizardMode ? '' : 'flex flex-col gap-2'">
+      <section v-if="showSection('omdb') || showSection('trakt') || showSection('simkl') || (!wizardMode && showSection('floppy')) || (!wizardMode && showSection('mdblist')) || (!wizardMode && requestBackend === 'seer')" :class="wizardMode ? '' : 'flex flex-col gap-2'">
         <h2 v-if="!wizardMode" class="m-0 text-xs font-bold tracking-wider text-ink-4 uppercase">Optional extras</h2>
         <div :class="listClass">
           <ArrCard v-if="!wizardMode && requestBackend === 'seer'" />
@@ -27,6 +27,7 @@
           <OmdbCard v-if="showSection('omdb')" />
           <TraktCard v-if="showSection('trakt')" />
           <SimklCard v-if="showSection('simkl')" />
+          <FloppyCard v-if="!wizardMode && showSection('floppy')" />
         </div>
       </section>
     </div>
@@ -52,6 +53,7 @@ import MdblistCard from './services/MdblistCard.vue';
 import OmdbCard from './services/OmdbCard.vue';
 import TraktCard from './services/TraktCard.vue';
 import SimklCard from './services/SimklCard.vue';
+import FloppyCard from './services/FloppyCard.vue';
 
 /**
  * Connections page: one card per service (./services), plus the shared draft,
@@ -60,7 +62,7 @@ import SimklCard from './services/SimklCard.vue';
 export default {
   name: 'SettingsServices',
   mixins: [unsavedChangesGuard],
-  components: { PageHeader, MediaServerCard, SeerCard, TmdbCard, ArrCard, RequestBackendChoice, MdblistCard, OmdbCard, TraktCard, SimklCard },
+  components: { PageHeader, MediaServerCard, SeerCard, TmdbCard, ArrCard, RequestBackendChoice, MdblistCard, OmdbCard, TraktCard, SimklCard, FloppyCard },
   provide() {
     return { services: this };
   },
@@ -170,6 +172,7 @@ export default {
           TRAKT_CLIENT_SECRET: traktClientSecret,
           TRAKT_SYNC_SEEN_FEEDBACK: this.localConfig.TRAKT_SYNC_SEEN_FEEDBACK === true,
           SIMKL_CLIENT_ID: this.localConfig.SIMKL_CLIENT_ID || '',
+          FLOPPY_URL: (this.localConfig.FLOPPY_URL || '').trim(),
         };
         if (this.localConfig.SELECTED_SERVICE === 'plex') {
           Object.assign(dataToSave, {
@@ -207,11 +210,11 @@ export default {
       const defaults = {
         TMDB_API_KEY: '', OMDB_API_KEY: '', MDBLIST_API_KEY: '', RADARR_API_URL: '', RADARR_TOKEN: '', SONARR_API_URL: '', SONARR_TOKEN: '', REQUEST_BACKEND: 'seer', ARR_PROFILE_CONFIG: {}, ARR_TAG_BY_USER: false, SELECTED_SERVICE: '', PLEX_TOKEN: '', PLEX_API_URL: '', PLEX_LIBRARIES: [],
         JELLYFIN_API_URL: '', JELLYFIN_EXTERNAL_URL: '', JELLYFIN_TOKEN: '', JELLYFIN_LIBRARIES: [],
-        TRAKT_CLIENT_ID: '', TRAKT_CLIENT_SECRET: '', TRAKT_SYNC_SEEN_FEEDBACK: false, SIMKL_CLIENT_ID: '',
+        TRAKT_CLIENT_ID: '', TRAKT_CLIENT_SECRET: '', TRAKT_SYNC_SEEN_FEEDBACK: false, SIMKL_CLIENT_ID: '', FLOPPY_URL: '',
         SEER_API_URL: '', SEER_EXTERNAL_URL: '', SEER_TOKEN: '', SEER_USER_NAME: null, SEER_USER_PSW: null,
         SEER_SESSION_TOKEN: null, SEER_ANIME_PROFILE_CONFIG: {}, SEER_REQUEST_DELAY: 2, SELECTED_USERS: [],
       };
-      if (await confirmDialog({ title: 'Reset service settings?', message: 'All connections are cleared and saved: TMDb, your media server, Seer, Trakt, Simkl, OMDb, MDBList, Radarr and Sonarr.', confirmLabel: 'Reset', danger: true })) {
+      if (await confirmDialog({ title: 'Reset service settings?', message: 'All connections are cleared and saved: TMDb, your media server, Seer, Trakt, Simkl, Floppy, OMDb, MDBList, Radarr and Sonarr.', confirmLabel: 'Reset', danger: true })) {
         this.localConfig = { ...this.localConfig, ...defaults };
         this.resetCount += 1; // each card forgets its connection state (serviceCard onReset)
         await this.saveSettings();

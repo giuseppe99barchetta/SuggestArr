@@ -11,9 +11,17 @@ class PublicListError(ValueError):
 
 
 def parse_list_url(provider, url):
+    """Validate a public list URL and return ``(owner, slug)``.
+
+    A Trakt Smart List (``/lists/smart/view/<slug>``) has no owner in its URL and returns
+    ``(None, slug)``; the slug alone is its global API id.
+
+    :raises PublicListError: When the URL is not an HTTPS list URL of the provider.
+    """
     if provider not in ('trakt', 'mdblist') or not isinstance(url, str):
         raise PublicListError('Select MDBList or Trakt and enter a public list URL.')
     host = 'trakt.tv' if provider == 'trakt' else 'mdblist.com'
+    hosts = (host, f'www.{host}', 'app.trakt.tv') if provider == 'trakt' else (host, f'www.{host}')
     try:
         parsed = urlsplit(url.strip())
         if provider == 'trakt':
@@ -22,13 +30,16 @@ def parse_list_url(provider, url):
             # Official lists live at /lists/official/<movies|shows>/<slug>; the owner is returned as 'official/<media>'.
             pattern = r'/lists/(official/(?:movies|shows)|[A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)/?'
         match = re.fullmatch(pattern, parsed.path)
-        valid = (parsed.scheme == 'https' and parsed.hostname in (host, f'www.{host}')
+        smart = provider == 'trakt' and re.fullmatch(r'/lists/smart/view/([A-Za-z0-9_-]+)/?', parsed.path)
+        valid = (parsed.scheme == 'https' and parsed.hostname in hosts
                  and parsed.port in (None, 443) and not parsed.username and not parsed.password
-                 and not parsed.query and not parsed.fragment and match)
+                 and not parsed.query and not parsed.fragment and (match or smart))
     except ValueError:
         valid = False
     if not valid:
         raise PublicListError(f'Enter an HTTPS public list URL from {host}, without query parameters or credentials.')
+    if smart:
+        return None, smart.group(1)
     user, slug = match.groups()
     return user, slug
 

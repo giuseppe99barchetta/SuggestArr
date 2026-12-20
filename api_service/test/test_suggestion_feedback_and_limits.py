@@ -35,7 +35,8 @@ def _queue():
             id INTEGER PRIMARY KEY,
             owner_id INTEGER,
             max_requests_per_user INTEGER NOT NULL DEFAULT 0,
-            request_limit_window_hours INTEGER NOT NULL DEFAULT 24
+            request_limit_window_hours INTEGER NOT NULL DEFAULT 24,
+            max_pending_approvals_per_user INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE pending_requests (
             id INTEGER PRIMARY KEY,
@@ -135,7 +136,7 @@ def test_dry_run_explains_feedback_exclusion():
 def test_negative_feedback_blocks_only_matching_automated_job_owner_and_profile():
     queue, connection = _queue()
     connection.executescript("""
-        INSERT INTO discover_jobs VALUES (1, 7, 0, 24);
+        INSERT INTO discover_jobs VALUES (1, 7, 0, 24, 0);
         INSERT INTO pending_requests(id,tmdb_id,media_type,user_id,payload,owner_id)
         VALUES (1,'42','movie','plex-a','{}',7);
     """)
@@ -149,7 +150,7 @@ def test_negative_feedback_blocks_only_matching_automated_job_owner_and_profile(
 def test_rolling_limit_applies_per_job_and_media_user():
     queue, connection = _queue()
     connection.executescript("""
-        INSERT INTO discover_jobs VALUES (1, 7, 2, 24);
+        INSERT INTO discover_jobs VALUES (1, 7, 2, 24, 0);
         INSERT INTO pending_requests(id,tmdb_id,media_type,user_id,payload,owner_id,job_id,created_at)
         VALUES
             (1,'11','movie','plex-a','{}',7,1,CURRENT_TIMESTAMP),
@@ -303,7 +304,7 @@ def test_saving_a_rating_keeps_a_title_a_later_rating_omits():
 
 def test_every_rating_offered_on_a_card_stops_the_title_returning():
     queue, connection = _queue()
-    connection.execute("INSERT INTO discover_jobs VALUES (1, 7, 0, 24)")
+    connection.execute("INSERT INTO discover_jobs VALUES (1, 7, 0, 24, 0)")
     connection.commit()
 
     # Liking something you have already watched must still suppress it: re-suggesting it
@@ -513,3 +514,27 @@ def test_feedback_still_saves_when_no_metadata_exists():
     assert stored == ('not_interested', None)
     # It suppresses as always; it simply cannot steer without a name.
     assert queue.get_taste_profile(7, 'plex-a', 'movie') == queue._empty_taste_profile()
+
+
+def test_watching_elsewhere_suppresses_and_teaches_light_interest():
+    """Verify watching_elsewhere suppresses re-suggestions with light positive weight and taste signal."""
+    queue, connection = _queue()
+    connection.execute(
+        "INSERT INTO metadata(media_id,media_type,title,release_date) "
+        "VALUES ('77','movie','Spirited Away','2001-07-20')"
+    )
+    connection.commit()
+
+    saved = queue.set_media_feedback(
+        7, 'plex-a', '77', 'movie', 'watching_elsewhere',
+        reason_type='provider', reason_text='Watching on another platform',
+    )
+
+    assert saved['feedback'] == 'watching_elsewhere'
+    assert saved['reason_type'] == 'provider'
+    assert queue.POSITIVE_WEIGHTS['watching_elsewhere'] == 1
+    assert queue.should_skip_feedback(7, '77', 'movie', 'plex-a') is True
+    profile = queue.get_taste_profile(7, 'plex-a', 'movie')
+    assert [entry['title'] for entry in profile['saved']] == ['Spirited Away']
+    for bucket in ('loved', 'interested', 'disliked', 'uninterested'):
+        assert profile[bucket] == []

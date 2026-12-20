@@ -15,7 +15,7 @@ SuggestArr automates media recommendations and download requests based on what y
 
 ## Features
 
-- **Jellyfin, Plex and Emby** as watch-history sources, plus optional per-user **Trakt** and **Simkl** history and [imported watch history](docs/WATCH_HISTORY_IMPORT.md) (CSV or manual TMDb titles with ratings).
+- **Jellyfin, Plex and Emby** as watch-history sources, plus optional per-user **Trakt**, **Simkl** and **Floppy** history and [imported watch history](docs/WATCH_HISTORY_IMPORT.md) (CSV or manual TMDb titles with ratings).
 - **Recommendations** from TMDb, or from any OpenAI-compatible LLM (OpenAI, Ollama, OpenRouter, LiteLLM…) with a short reason for each pick.
 - **AI Search**: describe what you want to watch in plain language and request results in one click.
 - **Public list import** from MDBList or Trakt, as a scheduled job or a single import.
@@ -47,7 +47,7 @@ Users in these screenshots are fictional; titles, ratings and posters come from 
 - A **[TMDb API key](https://www.themoviedb.org/documentation/api)**
 - **[Jellyfin](https://jellyfin.org/)**, **[Plex](https://www.plex.tv/)** or **[Emby](https://emby.media/)**
 - **[Seer](https://github.com/seerr-team/seerr)**, or **Radarr v5+** and **Sonarr v4+** for direct requests
-- Optional: PostgreSQL/MySQL, an OpenAI-compatible LLM, a [Trakt app](https://developer.trakt.tv/apps/new), a [Simkl app](https://simkl.com/settings/developer/)
+- Optional: PostgreSQL/MySQL, an OpenAI-compatible LLM, a [Trakt app](https://developer.trakt.tv/apps/new), a [Simkl app](https://simkl.com/settings/developer/), a [Floppy](https://github.com/dannyvfilms/Floppy) instance (set its URL in Connections, then each user pastes an app token with the `watchlist:read` scope, created in Floppy under Settings → Integrations → App tokens)
 
 ## Quick start
 

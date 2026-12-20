@@ -19,8 +19,8 @@ from typing import Any, Dict, List, Optional, Type, TypeVar
 from urllib.parse import urlparse
 
 import aiohttp
-import httpx
-from openai import AsyncOpenAI
+import httpx2 as httpx
+from openai import APIConnectionError, AsyncOpenAI
 from pydantic import BaseModel, ValidationError
 
 from api_service.services.http.public_only_transport import PublicOnlyTransport
@@ -40,6 +40,10 @@ logger = LoggerManager.get_logger("LLMService")
 
 # Maximum number of unique history items to send to the LLM.
 MAX_HISTORY_ITEMS = 20
+
+# Taste-profile buckets the recommendation prompt presents as positive evidence; the
+# model may cite their titles as a recommendation's source_title.
+_POSITIVE_TASTE_KEYS = ("loved", "interested", "saved")
 
 # Titles the AI Search prompt lists as already handled, and the longest one line may be.
 MAX_EXCLUSION_ITEMS = 150
@@ -72,6 +76,8 @@ _REASONING_EFFORTS = {"low", "medium", "high"}
 _SEARXNG_TIMEOUT_SECONDS = 5
 # The SDK waits ten minutes per call by default; a provider that stops answering must not hold a job that long.
 _LLM_TIMEOUT_SECONDS = 120
+# Bounds of LLM_TIMEOUT_SECONDS, the configurable timeout of recommendation-job calls.
+_LLM_TIMEOUT_RANGE = (30, 600)
 _SEARXNG_MAX_RESULTS = 3
 
 
@@ -105,6 +111,10 @@ def personal_llm_settings(user_id: Optional[int]) -> Optional[Dict[str, str]]:
     if not isinstance(stored, dict):
         return None
     settings = {key: str(stored.get(key) or "").strip() for key in ("api_key", "base_url", "model")}
+    # Saved before these fields existed: use the shared level and the automatic rule.
+    effort = str(stored.get("reasoning_effort") or "").strip().lower()
+    settings["reasoning_effort"] = effort if effort in _REASONING_EFFORTS else ""
+    settings["reasoning_effort_any_provider"] = stored.get("reasoning_effort_any_provider") is True
     # Only an administrator may reach a private address; for everyone else the connection itself is
     # restricted to public addresses (see get_llm_client), not just checked once here.
     settings["public_only"] = bool(settings["base_url"]) and account.get("role") != "admin"
@@ -125,20 +135,33 @@ def llm_runtime_config(user_id: Optional[int] = None) -> Dict[str, Any]:
         config["_LLM_PUBLIC_ONLY"] = personal["public_only"]
         if personal["model"]:
             config["LLM_MODEL"] = personal["model"]
+        # The administrator's switch is about the shared provider; a person decides for their own.
+        config["LLM_REASONING_EFFORT_ANY_PROVIDER"] = personal["reasoning_effort_any_provider"]
+        if personal["reasoning_effort"]:
+            config["LLM_REASONING_EFFORT"] = personal["reasoning_effort"]
     return config
 
 
-def get_llm_client(user_id: Optional[int] = None) -> Optional[AsyncOpenAI]:
+def get_llm_client(
+    user_id: Optional[int] = None,
+    config: Optional[Dict[str, Any]] = None,
+    timeout: float = _LLM_TIMEOUT_SECONDS,
+) -> Optional[AsyncOpenAI]:
     """Initialize and return the OpenAI-compatible async client if configured.
 
     The person's own provider is used when they have one (see :func:`personal_llm_settings`);
     otherwise the provider the administrator set up for everyone.
 
     :param user_id: Optional account id whose personal provider takes precedence.
+    :param config: Config already resolved with :func:`llm_runtime_config` for this call, so the
+        client, model and generation settings all come from one read; read here when omitted.
+    :param timeout: Per-request timeout in seconds. Interactive callers keep the default: every web
+        request shares one worker thread, so a longer wait would stall the whole UI.
     :return: Configured :class:`AsyncOpenAI` instance, or ``None`` when the
         provider is not set up.
     """
-    config = llm_runtime_config(user_id)
+    if config is None:
+        config = llm_runtime_config(user_id)
     api_key = config.get("OPENAI_API_KEY")
     base_url = config.get("OPENAI_BASE_URL")
 
@@ -155,13 +178,13 @@ def get_llm_client(user_id: Optional[int] = None) -> Optional[AsyncOpenAI]:
             return None
 
     try:
-        client_kwargs: Dict[str, Any] = {"api_key": api_key, "timeout": _LLM_TIMEOUT_SECONDS}
+        client_kwargs: Dict[str, Any] = {"api_key": api_key, "timeout": timeout}
         if base_url:
             client_kwargs["base_url"] = base_url
         if config.get("_LLM_PUBLIC_ONLY"):
             # An address a person chose: public addresses only, checked on the connection itself, no redirects.
             client_kwargs["http_client"] = httpx.AsyncClient(
-                transport=PublicOnlyTransport(), follow_redirects=False, timeout=_LLM_TIMEOUT_SECONDS)
+                transport=PublicOnlyTransport(), follow_redirects=False, timeout=timeout)
         return AsyncOpenAI(**client_kwargs)
     except Exception as exc:
         logger.error("Failed to initialize OpenAI client: %s", exc)
@@ -176,8 +199,30 @@ def is_llm_configured(config: Optional[Dict[str, Any]] = None) -> bool:
     return bool(api_key or base_url)
 
 
+def llm_job_timeout(config: Dict[str, Any]) -> int:
+    """Per-request timeout of recommendation-job LLM calls, from ``LLM_TIMEOUT_SECONDS``.
+
+    An invalid value (only possible by editing config.yaml by hand) falls back to the default.
+
+    :param config: Runtime config.
+    :return: Seconds, within ``_LLM_TIMEOUT_RANGE``.
+    """
+    value = config.get("LLM_TIMEOUT_SECONDS")
+    if type(value) is int and _LLM_TIMEOUT_RANGE[0] <= value <= _LLM_TIMEOUT_RANGE[1]:
+        return value
+    if value not in (None, ""):
+        logger.warning("Invalid LLM_TIMEOUT_SECONDS=%r; using %s.", value, _LLM_TIMEOUT_SECONDS)
+    return _LLM_TIMEOUT_SECONDS
+
+
 def _supports_reasoning_effort(config: Dict[str, Any], model: str) -> bool:
-    """Return whether SuggestArr knows this provider/model accepts reasoning effort."""
+    """Return whether reasoning effort may be sent to this provider/model.
+
+    Opted in with ``LLM_REASONING_EFFORT_ANY_PROVIDER`` for a compatible provider that supports it;
+    otherwise only the OpenAI models known to accept it.
+    """
+    if config.get("LLM_REASONING_EFFORT_ANY_PROVIDER") is True:
+        return True
     base_url = str(config.get("OPENAI_BASE_URL") or "").strip()
     if base_url and urlparse(base_url).hostname != "api.openai.com":
         return False
@@ -211,18 +256,27 @@ def _resolve_generation_settings(
             )
             temperature = legacy_temperature
 
+    return {"temperature": temperature, "reasoning_effort": resolve_reasoning_effort(config, model)}
+
+
+def resolve_reasoning_effort(config: Dict[str, Any], model: str) -> Optional[str]:
+    """Return the reasoning effort to send with a request, or None to omit it.
+
+    :param config: Runtime config (``LLM_REASONING_EFFORT``, ``LLM_REASONING_EFFORT_ANY_PROVIDER``,
+        ``OPENAI_BASE_URL``).
+    :param model: Model the request goes to.
+    """
     reasoning_effort = str(config.get("LLM_REASONING_EFFORT") or "").strip().lower()
     if reasoning_effort not in _REASONING_EFFORTS:
         if reasoning_effort:
             logger.warning("Invalid LLM_REASONING_EFFORT=%r; omitting it.", reasoning_effort)
-        reasoning_effort = None
-    elif not _supports_reasoning_effort(config, model):
+        return None
+    if not _supports_reasoning_effort(config, model):
         logger.debug(
             "Skipping reasoning effort for unsupported provider/model: %s.", model
         )
-        reasoning_effort = None
-
-    return {"temperature": temperature, "reasoning_effort": reasoning_effort}
+        return None
+    return reasoning_effort
 
 
 async def _get_web_search_context(query: str, config: Dict[str, Any]) -> str:
@@ -732,6 +786,23 @@ def _normalize_title(title: str) -> str:
     return title.strip().lower()
 
 
+def _taste_profile_source_titles(taste_profile: Optional[Dict]) -> set:
+    """Normalized titles of the positive taste-profile entries shown in the prompt.
+
+    These are the ratings the prompt presents as evidence of what the user likes
+    (see ``_format_taste_profile``), so the model may legitimately name one of them
+    as a recommendation's ``source_title``.
+    """
+    titles = set()
+    for key in _POSITIVE_TASTE_KEYS:
+        for entry in (taste_profile or {}).get(key) or []:
+            title = (entry or {}).get("title")
+            if title:
+                titles.add(_normalize_title(str(title)))
+    titles.discard("")
+    return titles
+
+
 def _is_duplicate_of_history(rec_title: str, watched_titles: set) -> bool:
     """Check whether a recommendation title duplicates a watched title.
 
@@ -893,7 +964,8 @@ async def get_recommendations_from_history(
     :return: List of recommendation dicts with 'title', 'year', 'rationale',
         and 'source_title'.
     """
-    client = get_llm_client()
+    config = llm_runtime_config()
+    client = get_llm_client(config=config, timeout=llm_job_timeout(config))
     if not client:
         logger.info("Falling back to standard algorithms (LLM not configured).")
         return []
@@ -923,7 +995,6 @@ async def get_recommendations_from_history(
             logger.info("No history provided for LLM recommendations.")
             return []
 
-        config = ConfigService.get_runtime_config()
         model = config.get("LLM_MODEL", "gpt-4o-mini")
         max_retries = int(config.get("LLM_MAX_RETRIES", 2))
         generation_settings = _resolve_generation_settings(config, model, legacy_temperature=0.7)
@@ -938,6 +1009,11 @@ async def get_recommendations_from_history(
             for item in history_items
         }
         recommendation_budget = max_results * len(history_titles_lower)
+        # The prompt also shows the user's positive ratings as preference evidence, so
+        # the model may (reasonably) credit one of those as the inspiration. Accept them
+        # as sources too; the caller resolves any source title through TMDb. Negative
+        # ratings are not accepted: a recommendation "inspired by" a dislike is suspect.
+        accepted_source_titles = history_titles_lower | _taste_profile_source_titles(taste_profile)
 
         list_type = "movies" if item_type == "movie" else "TV shows"
         history_text = "\n".join(
@@ -1059,6 +1135,15 @@ async def get_recommendations_from_history(
                 exc,
             )
             return []
+        except APIConnectionError as exc:
+            # Also covers APITimeoutError. One slow or unreachable provider must not abort the whole job
+            # (gather_cancelling would cancel every other user and media type with it).
+            logger.error(
+                "LLM %s request failed (%s: %s) after the SDK retries; no AI suggestions for this run. "
+                "Check the provider is reachable, or raise the recommendation job timeout (now %ss).",
+                list_type, type(exc).__name__, exc, llm_job_timeout(config),
+            )
+            return []
 
         valid_recommendations: List[Dict] = []
         source_counts: Dict[str, int] = {}
@@ -1077,7 +1162,7 @@ async def get_recommendations_from_history(
 
             source_title = rec.source_title
             clean_source = _normalize_title(source_title or "")
-            if clean_source not in history_titles_lower:
+            if clean_source not in accepted_source_titles:
                 logger.warning("LLM returned an unknown or missing source_title: %s", source_title)
                 continue
             if source_counts.get(clean_source, 0) >= max_results:
@@ -1134,13 +1219,13 @@ async def interpret_search_query(
     :return: Dict with 'discover_params' and 'suggested_titles', or ``{}`` when
         the LLM is not configured.
     """
-    client = get_llm_client(user_id)
+    config = llm_runtime_config(user_id)
+    client = get_llm_client(user_id, config=config)
     if not client:
         logger.info("LLM not configured — cannot interpret search query.")
         return {}
 
     try:
-        config = llm_runtime_config(user_id)
         model = config.get("LLM_MODEL", "gpt-4o-mini")
         max_retries = int(config.get("LLM_MAX_RETRIES", 2))
         generation_settings = _resolve_generation_settings(config, model, legacy_temperature=0.8)
@@ -1299,13 +1384,13 @@ async def generate_search_result_rationales(
     if not results:
         return {}
 
-    client = get_llm_client(user_id)
+    config = llm_runtime_config(user_id)
+    client = get_llm_client(user_id, config=config)
     if not client:
         logger.info("LLM not configured — skipping per-result rationale generation.")
         return {}
 
     try:
-        config = llm_runtime_config(user_id)
         model = config.get("LLM_MODEL", "gpt-4o-mini")
         max_retries = int(config.get("LLM_MAX_RETRIES", 2))
         generation_settings = _resolve_generation_settings(config, model, legacy_temperature=0.8)

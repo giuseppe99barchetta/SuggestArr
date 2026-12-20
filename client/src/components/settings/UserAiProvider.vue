@@ -15,6 +15,12 @@
       <label class="ui-label">Model (optional)
         <input id="aiProviderModel" v-model.trim="form.model" type="text" class="ui-input" maxlength="128" placeholder="The shared model is used when empty" :disabled="busy" />
       </label>
+      <label class="ui-label">Reasoning effort
+        <select id="aiProviderReasoningEffort" v-model="form.reasoningEffort" class="ui-input" :disabled="busy">
+          <option v-for="option in reasoningEffortOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+        </select>
+      </label>
+      <BaseCheckbox v-model="form.anyProvider" :disabled="busy" label="My provider accepts reasoning effort" description="Sends it even when the provider is not OpenAI. Without this, only direct OpenAI GPT-5 and o-series models get it. A provider that does not support it may reject every request." />
       <div class="flex flex-wrap gap-2">
         <button type="submit" class="ui-btn-primary" :disabled="busy || !(form.key || form.url || (saved && keepsKey))">
           <i v-if="busy" aria-hidden="true" class="fas fa-spinner fa-spin"></i>Save
@@ -29,11 +35,21 @@
 <script>
 import { deleteMyAiProvider, getMyAiProvider, saveMyAiProvider } from '@/api/api';
 import SectionCard from '@/components/ui/SectionCard.vue';
+import BaseCheckbox from '@/components/common/BaseCheckbox.vue';
 
 export default {
   name: 'UserAiProvider',
-  components: { SectionCard },
-  data: () => ({ saved: false, maskedKey: '', savedUrl: '', form: { key: '', url: '', model: '' }, busy: false, error: '' }),
+  components: { SectionCard, BaseCheckbox },
+  data: () => ({
+    saved: false, maskedKey: '', savedUrl: '', busy: false, error: '',
+    form: { key: '', url: '', model: '', reasoningEffort: '', anyProvider: false },
+    reasoningEffortOptions: [
+      { value: '', label: 'Shared setting' },
+      { value: 'low', label: 'Low' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'high', label: 'High' },
+    ],
+  }),
   computed: {
     // With a saved key and an unchanged address, saving only edits the model.
     keepsKey() { return !this.form.key && this.form.url === this.savedUrl; },
@@ -53,13 +69,19 @@ export default {
       this.saved = !!data;
       this.maskedKey = data?.openai_api_key || '';
       this.savedUrl = data?.openai_base_url || '';
-      this.form = { key: '', url: this.savedUrl, model: data?.llm_model || '' };
+      this.form = {
+        key: '', url: this.savedUrl, model: data?.llm_model || '',
+        reasoningEffort: data?.reasoning_effort || '', anyProvider: data?.reasoning_effort_any_provider === true,
+      };
     },
     async save() {
       this.busy = true;
       this.error = '';
       try {
-        await saveMyAiProvider({ openai_api_key: this.form.key, openai_base_url: this.form.url, llm_model: this.form.model });
+        await saveMyAiProvider({
+          openai_api_key: this.form.key, openai_base_url: this.form.url, llm_model: this.form.model,
+          reasoning_effort: this.form.reasoningEffort, reasoning_effort_any_provider: this.form.anyProvider,
+        });
         await this.load();
         this.$toast.success('AI provider saved');
       } catch (error) {

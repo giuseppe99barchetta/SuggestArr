@@ -60,4 +60,29 @@ def bind_flat_credentials(incoming, existing):
                 for key in ('SEER_USER_NAME', 'SEER_USER_PSW'):
                     if key not in result or result[key] == '***':
                         result[key] = ''
+    _bind_ai_key(result, existing)
     return result
+
+
+def _ai_destination(url):
+    """Comparable form of a shared AI address; '' is OpenAI itself."""
+    url = (url or '').strip()
+    try:
+        return normalize_base_url(url) if url else ''
+    except ValueError:
+        return url.rstrip('/')
+
+
+def _bind_ai_key(result, existing):
+    """Never reuse the saved AI key at a different address.
+
+    Unlike the media servers a new address may legitimately have no key (a local model), so a
+    missing or redacted key is cleared instead of refused.
+    """
+    if 'OPENAI_BASE_URL' not in result:
+        return
+    if _ai_destination(result['OPENAI_BASE_URL']) == _ai_destination(existing.get('OPENAI_BASE_URL')):
+        return
+    key = result.get('OPENAI_API_KEY')
+    if not isinstance(key, str) or not key or key == '***':
+        result['OPENAI_API_KEY'] = ''

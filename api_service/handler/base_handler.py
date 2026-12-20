@@ -2,16 +2,46 @@
 Base media handler with shared logic for Plex and Jellyfin handlers.
 """
 import asyncio
+import random
 import re
 from abc import ABC, abstractmethod
-from api_service.services.llm.llm_service import is_llm_configured, get_recommendations_from_history
+from api_service.services.llm.llm_service import MAX_HISTORY_ITEMS, is_llm_configured, get_recommendations_from_history
 from api_service.config.config import load_env_vars
-from api_service.config.config import load_env_vars
+from api_service.db.database_manager import DatabaseManager
+from api_service.services.seer.seer_client import requires_request_approval
 from api_service.services.library_content import load_library_content, merge_content_sets
 from api_service.utils.asyncio_loop import gather_cancelling
 
 # Seed origins whose rating was given inside SuggestArr (watched_media sources).
 _OWN_RATING_ORIGINS = frozenset({'manual', 'csv_import', 'server'})
+
+
+def _rotation_weight(seed):
+    """How likely a seed is to be drawn when an AI job rotates its watch history (#611).
+
+    Liked titles count quadratically (10 -> 16, 9 -> 9, 8 -> 4, 7 -> 1), an unrated watch counts like
+    an 8, and a title rated 6 or lower counts 0: it is used only when liked titles run out.
+    """
+    try:
+        rating = float(seed.get('rating'))
+    except (TypeError, ValueError):
+        return 4.0
+    return (rating - 6) ** 2 if rating > 6 else 0.0
+
+
+def _sample_seeds(seeds, count, rng=random):
+    """Draw ``count`` seeds at random, weighted by ``_rotation_weight``, keeping their order.
+
+    Weighted sampling without replacement (Efraimidis-Spirakis: the ``count`` largest
+    ``u ** (1 / weight)``). Zero-weight seeds only fill the places liked titles cannot.
+    """
+    keyed = []
+    for index, seed in enumerate(seeds):
+        weight = _rotation_weight(seed)
+        keyed.append((rng.random() ** (1 / weight) if weight > 0 else -1.0, index))
+    picked = {index for _, index in sorted(keyed, reverse=True)[:count]}
+    return [seed for index, seed in enumerate(seeds) if index in picked]
+
 
 class BaseMediaHandler(ABC):
     """
@@ -28,6 +58,10 @@ class BaseMediaHandler(ABC):
     3. Implement _populate_existing_content_sets() to extract client-specific content
     4. Implement _request_llm_recommendation() for handler-specific request logic
     """
+
+    # AI jobs only: draw the watched titles from the whole history instead of the top ones (#611).
+    rotate_history = False
+
     
     def __init__(self, seer_client, tmdb_client, logger,
                  max_similar_movie, max_similar_tv, library_anime_map=None,
@@ -35,7 +69,7 @@ class BaseMediaHandler(ABC):
                  seer_discovered_ids=None, dry_run=False, max_total_requests=None,
                  trakt_augmentor=None, max_content=10, feedback_repository=None,
                  feedback_owner_id=None, feedback_media_service=None,
-                 watched_history_repository=None, simkl_augmentor=None):
+                 watched_history_repository=None, simkl_augmentor=None, floppy_augmentor=None):
         """
         Initialize base media handler.
         
@@ -59,6 +93,7 @@ class BaseMediaHandler(ABC):
              simkl_augmentor: Optional MediaUserSimklAugmentor, the Simkl
                  equivalent of ``trakt_augmentor``. Both may be active at once;
                  overlapping titles collapse during seed merging.
+             floppy_augmentor: Optional MediaUserFloppyAugmentor, same contract.
         """
         self.seer_client = seer_client
         self.tmdb_client = tmdb_client
@@ -94,6 +129,7 @@ class BaseMediaHandler(ABC):
         self._feedback_signal_cache = {}
         self._feedback_owner_cache = {}
         self.simkl_augmentor = simkl_augmentor
+        self.floppy_augmentor = floppy_augmentor
         # Free-text taste description from the recommendation job; only the LLM path reads it.
         self.llm_context = None
 
@@ -113,6 +149,31 @@ class BaseMediaHandler(ABC):
                     self.use_llm = False
             else:
                 self.use_llm = False
+
+    def _user_at_pending_cap(self, user_id):
+        """Tell whether a media user already has the job's maximum of suggestions awaiting approval.
+
+        Lets a handler skip the user before spending TMDb or LLM calls; the
+        authoritative check still runs at enqueue time.
+
+        :param user_id: Media user id (None for rows without a media user).
+        :return: True when the job caps pending approvals and the user is at the cap.
+        """
+        # shortcut: only the Jellyfin/Emby and Plex handlers check this early; discover, list
+        # import and Trakt jobs stop at enqueue, after their API calls. Add calls there if it matters.
+        context = getattr(self.seer_client, 'queue_context', None)
+        if not isinstance(context, dict) or context.get('job_id') is None:
+            return False
+        limit = int(context.get('max_pending_approvals_per_user') or 0)
+        if limit <= 0 or not requires_request_approval(
+            context.get('delivery_mode', 'inherit'), load_env_vars().get('REQUIRE_REQUEST_APPROVAL', False)
+        ):
+            return False
+        if DatabaseManager().count_pending_approvals(context['job_id'], user_id) < limit:
+            return False
+        self.logger.info("Skipping user %s: %d suggestion(s) already awaiting approval in this job.",
+                         user_id, limit)
+        return True
 
     def _has_request_capacity(self):
         """Return whether this run can still request more media."""
@@ -222,6 +283,12 @@ class BaseMediaHandler(ABC):
             media_user_identity_id, "simkl_augmentor", "simkl_history", "Simkl",
         )
 
+    async def _augment_user_floppy(self, media_user_identity_id):
+        """Fetch a media user's Floppy watch history additively."""
+        return await self._augment_user_provider(
+            media_user_identity_id, "floppy_augmentor", "floppy_history", "Floppy",
+        )
+
     def _merge_seeds(self, seeds):
         """Merge server, Trakt, and Simkl seeds; sort by date, dedup, cap to max_content.
 
@@ -229,8 +296,13 @@ class BaseMediaHandler(ABC):
         timestamp). Seeds without ``date`` sort last.  Duplicate
         ``(media_type, tmdb_id)`` pairs keep the newest entry (first seen in
         descending sort). Titles any seed marks ``excluded`` are dropped entirely.
+        Seeds of a media type this job does not request (its ``max_similar_*`` is 0)
+        are dropped before the cap, so they cannot take the job's ``max_content`` slots.
 
-        Returns the merged list truncated to ``self.max_content`` items.
+        Returns the merged list truncated to ``self.max_content`` items. An AI job with
+        ``rotate_history`` instead draws up to ``max_content`` seeds (``MAX_HISTORY_ITEMS`` per media
+        type at most) from
+        the whole list, weighted towards liked titles (#611), so each run sees a different slice.
         """
         if not seeds:
             return []
@@ -251,15 +323,33 @@ class BaseMediaHandler(ABC):
             # Explicit scores are stronger taste signals than an implicit recent watch.
             return (rating >= 0, rating, seed.get('date', 0) or 0)
 
+        type_limits = {'movie': self.max_similar_movie, 'tv': self.max_similar_tv}
+        other_type = 0
         for s in sorted(seeds, key=seed_sort_key, reverse=True):
             key = (s.get("media_type"), str(s.get("tmdb_id", "")))
             if key in seen or not s.get("tmdb_id"):
+                continue
+            if type_limits.get(s.get("media_type"), 1) <= 0:
+                seen.add(key)
+                other_type += 1
                 continue
             if key in own_rated and s.get("source_origin") not in _OWN_RATING_ORIGINS:
                 continue
             seen.add(key)
             deduped.append(s)
 
+        if not deduped and other_type:
+            self.logger.info(
+                "No seeds of this job's media type; %d seed(s) of other media types skipped",
+                other_type,
+            )
+        # Each media type's prompt holds at most MAX_HISTORY_ITEMS titles: draw no more than reach them.
+        media_types = {seed.get("media_type") for seed in deduped}
+        rotate_count = min(self.max_content, MAX_HISTORY_ITEMS * len(media_types))
+        if self.use_llm and self.rotate_history and len(deduped) > rotate_count:
+            self.logger.info("AI history rotation: drew %d of %d merged seeds", rotate_count, len(deduped))
+            # Strongest first is kept, since the order of the full list is preserved.
+            return _sample_seeds(deduped, rotate_count)
         if len(deduped) > self.max_content:
             self.logger.info(
                 "Merged seeds capped from %d to %d (max_content)",
@@ -281,9 +371,9 @@ class BaseMediaHandler(ABC):
 
     # Fallbacks used when no repository is attached, so ranking keeps the behaviour it
     # had before the vocabulary moved onto the mixin.
-    _DEFAULT_POSITIVE_WEIGHTS = {'seen_liked': 2, 'interested': 2, 'save_for_later': 1}
+    _DEFAULT_POSITIVE_WEIGHTS = {'seen_liked': 2, 'interested': 2, 'watching_elsewhere': 1, 'save_for_later': 1}
     _DEFAULT_NEGATIVE_FEEDBACK = {'not_interested', 'already_seen', 'seen_liked',
-                                  'seen_disliked', 'too_similar'}
+                                  'seen_disliked', 'too_similar', 'watching_elsewhere'}
 
     def _positive_weights(self):
         """How strongly each rating promotes a candidate that survives suppression.
@@ -573,13 +663,26 @@ class BaseMediaHandler(ABC):
                 )
                 continue
 
-            if isinstance(getattr(self.tmdb_client, 'excluded_keyword_ids', None), set) and self.tmdb_client.excluded_keyword_ids:
+            check_keywords = (isinstance(getattr(self.tmdb_client, 'excluded_keyword_ids', None), set)
+                              and self.tmdb_client.excluded_keyword_ids)
+            # Search results carry no movie country, so the country check waits for the same details call.
+            check_country = (callable(getattr(self.tmdb_client, 'needs_country_details', None))
+                             and self.tmdb_client.needs_country_details(best_match) is True)
+            if check_keywords or check_country:
                 details = await self.tmdb_client._get_item_details(best_match['id'], item_type)
-                if details is None or self.tmdb_client._get_excluded_keywords(details):
+                reason = None
+                if details is None:
+                    reason = 'TMDb details unavailable'
+                elif check_keywords and self.tmdb_client._get_excluded_keywords(details):
+                    reason = 'excluded TMDb keyword'
+                elif check_country:
+                    country = self.tmdb_client._country_result(details.get('countries') or [])
+                    if not country['passed']:
+                        reason = f"country of origin: {country['reason']}"
+                if reason:
                     self.logger.info(
                         "Skipping LLM %s recommendation '%s': %s",
-                        item_type, best_match.get('title') or best_match.get('name') or 'Unknown',
-                        'TMDb details unavailable' if details is None else 'excluded TMDb keyword',
+                        item_type, best_match.get('title') or best_match.get('name') or 'Unknown', reason,
                     )
                     continue
 

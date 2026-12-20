@@ -12,6 +12,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from api_service.services.http.base_client import BaseHTTPClient
 from api_service.config.logger_manager import LoggerManager
+from api_service.services.filter_normalization import normalize_country_codes
 from api_service.services.tmdb.logos import LOGO_URL, pick_logo
 
 # Constants for HTTP status codes and timeout
@@ -35,7 +36,8 @@ class TMDbClient(BaseHTTPClient):
                 rating_source='tmdb', imdb_threshold=None, imdb_min_votes=None,
                 omdb_client=None, include_tvod=False, filter_release_year_to=None,
                 filter_genres_include=None, only_first_movie_in_collection=False,
-                filter_keywords_exclude=None
+                filter_keywords_exclude=None, filter_countries_include=None,
+                filter_countries_exclude=None
                 ):
         """
         Initializes the TMDbClient with the provided API key.
@@ -47,6 +49,8 @@ class TMDbClient(BaseHTTPClient):
         :param omdb_client: OmdbClient instance for IMDB rating lookups, or None.
         :param include_tvod: If True, also check rent/buy availability when matching streaming providers.
                              If False (default), only subscription-based (flatrate) providers are checked.
+        :param filter_countries_include: Country codes of origin; a title must come from one of them.
+        :param filter_countries_exclude: Country codes of origin; a title from any of them is skipped.
         """
         super().__init__()
         self.api_key = api_key
@@ -67,6 +71,8 @@ class TMDbClient(BaseHTTPClient):
             for keyword in (filter_keywords_exclude or [])
             if str(keyword.get('id') if isinstance(keyword, dict) else keyword).isdigit()
         }
+        self.included_countries = set(normalize_country_codes(filter_countries_include))
+        self.excluded_countries = set(normalize_country_codes(filter_countries_exclude))
         self.pages = (self.search_size + CONTENT_PER_PAGE - 1) // CONTENT_PER_PAGE
         self.region_provider = filter_region_provider
         self.excluded_streaming_services = filter_streaming_services
@@ -140,11 +146,14 @@ class TMDbClient(BaseHTTPClient):
             if not dry_run and not core_passed:
                 return None
 
+            # Decided once: a title already judged from its own countries keeps that result.
+            country_pending = self.needs_country_details(item)
             needs_detail_call = (
                 self.filter_min_runtime
                 or self.rating_source in ('imdb', 'both')
                 or (content_type == 'movie' and self.only_first_movie_in_collection)
                 or self.excluded_keyword_ids
+                or country_pending
             )
             runtime = None
             imdb_id = None
@@ -162,8 +171,21 @@ class TMDbClient(BaseHTTPClient):
                     filter_result['details'] = {'passed': False, 'label': 'TMDb details',
                                                 'reason': 'TMDb details unavailable'}
                     filter_result['passed'] = False
+                    if country_pending:
+                        filter_result['country'] = {'passed': False, 'label': 'Country',
+                                                    'reason': 'TMDb details unavailable'}
                 runtime = details.get('runtime') if details else None
                 imdb_id = details.get('imdb_id') if details else None
+
+                if country_pending and details is not None:
+                    country = self._country_result(details.get('countries') or [])
+                    if dry_run:
+                        filter_result['country'] = country
+                        if not country['passed']:
+                            filter_result['passed'] = False
+                    elif not country['passed']:
+                        self._log_exclusion_reason(item, f"country of origin: {country['reason']}", content_type)
+                        return None
 
             if content_type == 'movie' and self.only_first_movie_in_collection:
                 is_first = await self.is_first_movie_in_collection(item['id'], details)
@@ -368,7 +390,51 @@ class TMDbClient(BaseHTTPClient):
         
         return None
 
-    def _apply_filters(self, item, content_type):
+    @staticmethod
+    def _item_countries(data):
+        """Countries a title comes from: TMDb ``origin_country``, else its production countries.
+
+        :param data: A TMDb list item, search result or details response.
+        :return: Upper-case codes; ``[]`` when the data carries none.
+        """
+        origin = normalize_country_codes((data or {}).get('origin_country'))
+        if origin:
+            return origin
+        return normalize_country_codes((data or {}).get('production_countries'))
+
+    def _country_filter_set(self):
+        """Whether the job keeps or skips titles by country of origin."""
+        return bool(self.included_countries or self.excluded_countries)
+
+    def needs_country_details(self, item):
+        """Whether the country check must wait for a TMDb details call.
+
+        A partial item (movie recommendations and search results, or a formatted result, which always
+        carries ``origin_country: []``) has no usable country, so empty means "look it up".
+        """
+        return self._country_filter_set() and not self._item_countries(item)
+
+    def _country_result(self, countries):
+        """Judge a title's countries against the job's include and exclude lists.
+
+        Any match counts: an included country keeps a title, an excluded one drops it. A title with no
+        known country fails an include list and passes an exclude list.
+
+        :param countries: The title's country codes.
+        :return: Filter result dict with ``passed``, ``label``, ``value`` and, on failure, ``reason``.
+        """
+        found = set(countries)
+        value = ', '.join(countries) or None
+        if self.included_countries and not found & self.included_countries:
+            wanted = ', '.join(sorted(self.included_countries))
+            return {'passed': False, 'label': 'Country', 'value': value, 'reason': f'Not from [{wanted}]'}
+        excluded = sorted(found & self.excluded_countries)
+        if excluded:
+            return {'passed': False, 'label': 'Country', 'value': value,
+                    'reason': f'Excluded: {", ".join(excluded)}'}
+        return {'passed': True, 'label': 'Country', 'value': value}
+
+    def _apply_filters(self, item, content_type, complete_details=False):
         """
         Applies rating, language, release year, and genre filters to a content item.
         Returns a dict with per-filter results and an overall 'passed' key.
@@ -380,6 +446,10 @@ class TMDbClient(BaseHTTPClient):
         When rating_source is 'imdb', TMDB vote_average/vote_count checks are skipped
         (IMDB rating will be checked separately via OMDb). All other TMDB filters
         (language, genre, year) are always applied.
+
+        The country of origin is judged here only when the item carries it, or when
+        ``complete_details`` says the item is a full TMDb details response (so no country means none).
+        Otherwise the caller checks it after a details call (see ``needs_country_details``).
         """
         results = {}
         overall = True
@@ -455,6 +525,14 @@ class TMDbClient(BaseHTTPClient):
                 overall = False
             else:
                 results['language'] = {'passed': True, 'label': 'Language', 'value': original_language}
+
+        # Country of origin filter
+        if self._country_filter_set() and (complete_details or self._item_countries(item)):
+            country = self._country_result(self._item_countries(item))
+            results['country'] = country
+            if not country['passed']:
+                self._log_exclusion_reason(item, f"country of origin: {country['reason']}", content_type)
+                overall = False
 
         # Release year filter
         release_date = item.get('release_date') if content_type == 'movie' else item.get('first_air_date')
@@ -547,23 +625,29 @@ class TMDbClient(BaseHTTPClient):
                                         content_type, content_id, response.status)
                     return None
                 data = await response.json()
-        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
+            # ValueError: a body that is not valid JSON. One bad response skips only this title.
             self.logger.warning("Error fetching details for %s ID %s: %s",
                                 content_type, content_id, str(e).replace(self.api_key, "***"))
+            return None
+        if not isinstance(data, dict):
+            self.logger.warning("Unexpected details response for %s ID %s", content_type, content_id)
             return None
         if content_type == 'movie':
             return {
                 'runtime': data.get('runtime'),
                 'imdb_id': data.get('imdb_id'),
                 'belongs_to_collection': data.get('belongs_to_collection'),
-                'keywords': data.get('keywords', {}).get('keywords', []),
+                'keywords': (data.get('keywords') or {}).get('keywords') or [],
+                'countries': self._item_countries(data),
             }
         run_times = data.get('episode_run_time', [])
         return {
             'runtime': run_times[0] if run_times else None,
             # TV details don't include imdb_id; fetched outside the block above so it takes its own slot
             'imdb_id': await self._get_tv_imdb_id(content_id),
-            'keywords': data.get('keywords', {}).get('results', []),
+            'keywords': (data.get('keywords') or {}).get('results') or [],
+            'countries': self._item_countries(data),
         }
 
     def _get_excluded_keywords(self, details):
@@ -622,11 +706,12 @@ class TMDbClient(BaseHTTPClient):
             async with self._tmdb_get(url) as response:
                 if response.status in HTTP_OK:
                     data = await response.json()
-                    return data.get('imdb_id')
+                    return data.get('imdb_id') if isinstance(data, dict) else None
                 else:
                     self.logger.warning("Failed to fetch external IDs for TV ID %s: HTTP %d",
                                         tv_id, response.status)
-        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
+            # ValueError: a body that is not valid JSON; the details already read stay usable.
             self.logger.warning("Error fetching external IDs for TV ID %s: %s", tv_id, str(e).replace(self.api_key, "***"))
         return None
 

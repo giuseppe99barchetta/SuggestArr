@@ -92,7 +92,7 @@
                     <input id="listUrl" v-model="form.filters.list_url" type="url" required class="ui-input" placeholder="https://mdblist.com/lists/username/list-name" @input="listCheckMessage = ''" />
                   </label>
                 </div>
-                <p class="m-0 text-xs text-ink-4">{{ oneTime ? 'All matching titles are checked and queued in the background. Titles already in your library, requested or queued are skipped.' : 'Public lists only. Titles are imported gradually, in list order, skipping what you already have or requested.' }}</p>
+                <p class="m-0 text-xs text-ink-4">{{ oneTime ? 'All matching titles are checked and queued in the background. Titles already in your library, requested or queued are skipped.' : 'Public lists only. Titles are imported gradually, in list order, skipping what you already have or requested.' }} Public Trakt Smart List links work too.</p>
                 <div class="flex flex-wrap items-center gap-3">
                   <button type="button" class="ui-btn" :disabled="listChecking || !form.filters.list_provider || !form.filters.list_url" @click="verifyList">{{ listChecking ? 'Checking…' : 'Verify list' }}</button>
                   <button type="button" class="ui-btn" :disabled="listPreviewLoading || !form.filters.list_provider || !form.filters.list_url" @click="previewList()"><i aria-hidden="true" :class="listPreviewLoading ? 'fas fa-spinner fa-spin' : 'fas fa-eye'"></i>{{ listPreviewLoading ? 'Loading…' : 'Preview list' }}</button>
@@ -189,7 +189,7 @@
                 <button type="button" :class="disclosureClass" :aria-expanded="qualityOpen.toString()" aria-controls="job-quality-filters" @click="qualityOpen = !qualityOpen">
                   <span class="flex min-w-0 flex-col items-start gap-0.5">
                     <span class="text-[0.8125rem] font-semibold text-ink">Quality filters</span>
-                    <span class="text-xs font-normal text-ink-4">Rating, votes, runtime, release date, language, genres and streaming services.</span>
+                    <span class="text-xs font-normal text-ink-4">Rating, votes, runtime, release date, language, country, genres and streaming services.</span>
                   </span>
                   <i aria-hidden="true" class="fas fa-chevron-down ml-auto text-xs text-ink-4 transition-transform" :class="{ 'rotate-180': qualityOpen }"></i>
                 </button>
@@ -219,7 +219,7 @@
                   <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
                     <div class="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-ink">
                       <span id="approval-pause-label">This job has suggestions waiting in Requests</span>
-                      <InfoTip text="Suggestions held for your approval in SuggestArr's Requests page (when delivery is “Approve first”)." />
+                      <InfoTip text="Suggestions held for your approval in SuggestArr's Requests page (when delivery is “Approve first”). “Always” stops the whole job for one waiting suggestion; to skip only the users who have not reviewed theirs, set “Pending per user” under Requests > Limits instead." />
                     </div>
                     <div role="radiogroup" aria-labelledby="approval-pause-label" class="flex rounded-ctl border border-edge-strong bg-canvas p-1">
                       <button
@@ -299,6 +299,13 @@
                       <InfoTip text="The per-user limit counts requests made in this many past hours, e.g. 24 for a daily cap or 168 for a weekly one." />
                     </div>
                     <input id="requestLimitWindowHours" v-model.number="form.request_limit_window_hours" class="ui-input" type="number" min="1" max="8760" required />
+                  </div>
+                  <div class="flex flex-col gap-1.5">
+                    <div class="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-ink-2">
+                      <label for="maxPendingApprovalsPerUser">Pending per user</label>
+                      <InfoTip text="Most suggestions one user can have waiting for approval in this job. Users at the limit are skipped until they review theirs; everyone else keeps getting suggestions. 0 means no limit. Only applies when delivery is “Approve first”." />
+                    </div>
+                    <input id="maxPendingApprovalsPerUser" v-model.number="form.max_pending_approvals_per_user" class="ui-input" type="number" min="0" max="1000" required />
                   </div>
                 </div>
               </div>
@@ -391,6 +398,7 @@
 
 <script>
 import JobFilters from './JobFilters.vue';
+import { normalizeCountryFilters } from '@/utils/countryFilters.js';
 import RecommendationFilters from './RecommendationFilters.vue';
 import RecommendationUsers from './RecommendationUsers.vue';
 import TraktRecommendationFilters from './TraktRecommendationFilters.vue';
@@ -452,6 +460,7 @@ export default {
         unwatched_suggestion_days: 7,
         max_requests_per_user: 0,
         request_limit_window_hours: 24,
+        max_pending_approvals_per_user: 0,
         delivery_mode: 'inherit',
         approval_pause_mode: 'inherit',
         seer_identity_mode: 'technical_user',
@@ -628,6 +637,7 @@ export default {
       if (!this.oneTime && !(this.form.max_results >= 1 && this.form.max_results <= this.maxResultsLimit)) return `Requests per run must be between 1 and ${this.maxResultsLimit}.`;
       if (this.form.prevent_suggestions_if_unwatched && !(this.form.unwatched_suggestion_days >= 1)) return 'Days before pausing must be at least 1.';
       if (!(this.form.max_requests_per_user >= 0 && this.form.max_requests_per_user <= 1000)) return 'Per-user limit must be between 0 and 1000.';
+      if (!(this.form.max_pending_approvals_per_user >= 0 && this.form.max_pending_approvals_per_user <= 1000)) return 'Pending per user must be between 0 and 1000.';
       if (!(this.form.request_limit_window_hours >= 1 && this.form.request_limit_window_hours <= 8760)) return 'Limit window must be between 1 and 8760 hours.';
       if (this.requestBackend === 'arr' && this.visibleProfileTypes.some(type => incompleteArrJobProfile(this.form.request_profiles[type]))) {
         return 'Choose a root folder for the Radarr/Sonarr profile, or set the quality profile back to the default.';
@@ -645,7 +655,7 @@ export default {
         job_type: this.job.job_type || 'discover',
         media_type: this.job.media_type || 'movie',
         max_results: this.job.max_results || 20,
-        filters: this.job.filters ? JSON.parse(JSON.stringify(this.job.filters)) : {},
+        filters: this.job.filters ? normalizeCountryFilters(JSON.parse(JSON.stringify(this.job.filters))) : {},
         user_ids: this.job.user_ids ? [...this.job.user_ids] : [],
         enabled: this.job.enabled !== false,
         pause_if_pending_requests: this.job.pause_if_pending_requests === true,
@@ -653,6 +663,7 @@ export default {
         unwatched_suggestion_days: this.job.unwatched_suggestion_days || 7,
         max_requests_per_user: this.job.max_requests_per_user || 0,
         request_limit_window_hours: this.job.request_limit_window_hours || 24,
+        max_pending_approvals_per_user: this.job.max_pending_approvals_per_user || 0,
         delivery_mode: this.job.delivery_mode || 'automatic',
         approval_pause_mode: this.job.approval_pause_mode || 'inherit',
         seer_identity_mode: this.job.seer_identity_mode || 'technical_user',

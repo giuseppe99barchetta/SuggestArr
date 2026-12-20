@@ -163,6 +163,16 @@
           </div>
         </SectionCard>
 
+        <SectionCard icon="fas fa-inbox" title="Requests" description="Saved in this browser.">
+          <button type="button" role="switch" :aria-checked="confirmReject ? 'true' : 'false'" class="flex cursor-pointer items-center gap-3 rounded-ctl border border-edge bg-panel-2 p-3 text-left hover:border-edge-strong" @click="toggleConfirmReject">
+            <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span class="text-sm font-semibold text-ink">Confirm before rejecting</span>
+              <span class="text-xs leading-snug text-ink-4">Ask before a single request is rejected from its card, the R key or a swipe. Rejecting several at once always asks.</span>
+            </span>
+            <ToggleTrack :on="confirmReject" />
+          </button>
+        </SectionCard>
+
         <UserAiProvider v-if="canManageAi && profileUser?.role !== 'admin'" />
 
         <ApiKeysPanel class="flex-1" />
@@ -224,6 +234,10 @@
         <div class="flex min-w-0 flex-col gap-3 rounded-ctl border border-edge bg-panel-2 p-4">
           <SimklMediaUsers mode="self" :simkl-configured="isSimklAppConfigured" />
         </div>
+
+        <div class="flex min-w-0 flex-col gap-3 rounded-ctl border border-edge bg-panel-2 p-4">
+          <FloppyMediaUsers mode="self" :floppy-configured="isFloppyConfigured" />
+        </div>
       </div>
     </SectionCard>
 
@@ -261,12 +275,14 @@ import SectionCard from '@/components/ui/SectionCard.vue';
 import ToggleTrack from '@/components/common/ToggleTrack.vue';
 import TraktMediaUsers from './TraktMediaUsers.vue';
 import SimklMediaUsers from './SimklMediaUsers.vue';
+import FloppyMediaUsers from './FloppyMediaUsers.vue';
 import ApiKeysPanel from './ApiKeysPanel.vue';
 import UserAiProvider from './UserAiProvider.vue';
 import UserAvatar from '@/components/ui/UserAvatar.vue';
 import { refreshUserAvatar } from '@/composables/useUserAvatar';
 import { languageOptions, languagePayload } from '@/utils/titleLanguage.js';
 import { readThemeChoice, setThemeChoice } from '@/utils/theme.js';
+import { confirmsReject, setConfirmsReject } from '@/utils/requestApproval.js';
 
 const PROVIDER_META = {
   jellyfin: { label: 'Jellyfin', icon: 'fas fa-server' },
@@ -278,7 +294,7 @@ export default {
   name: 'UserProfile',
   emits: ['profile-updated'],
 
-  components: { PageHeader, SectionCard, ToggleTrack, TraktMediaUsers, SimklMediaUsers, ApiKeysPanel, UserAiProvider, RecapPreferences, UserAvatar },
+  components: { PageHeader, SectionCard, ToggleTrack, TraktMediaUsers, SimklMediaUsers, FloppyMediaUsers, ApiKeysPanel, UserAiProvider, RecapPreferences, UserAvatar },
 
   // The dashboard shell passes props this page does not declare.
   inheritAttrs: false,
@@ -297,6 +313,7 @@ export default {
   data() {
     return {
       themeChoice: readThemeChoice(),
+      confirmReject: confirmsReject(),
       notifyFormats: CHAT_FORMATS,
       notify: { format: 'discord', url: '' },
       notifySaved: false,
@@ -439,6 +456,10 @@ export default {
       return !!this.config?.TRAKT_CLIENT_ID || this.configStatus?.trakt_app_configured === true;
     },
 
+    isFloppyConfigured() {
+      return !!this.config?.FLOPPY_URL || this.configStatus?.floppy_configured === true;
+    },
+
     isSimklAppConfigured() {
       return !!this.config?.SIMKL_CLIENT_ID || this.configStatus?.simkl_app_configured === true;
     },
@@ -496,6 +517,11 @@ export default {
   },
 
   methods: {
+    toggleConfirmReject() {
+      this.confirmReject = !this.confirmReject;
+      setConfirmsReject(this.confirmReject);
+    },
+
     chooseTheme(choice) {
       setThemeChoice(choice);
     },

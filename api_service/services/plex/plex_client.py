@@ -37,6 +37,21 @@ class PlexClient(BaseHTTPClient):
     FRIENDS_URL = 'https://plex.tv/api/users/'
     LIBRARY_PAGE_SIZE = 200
 
+    # AI history rotation samples seeds from a wider pool than max_content (the handler trims it).
+    rotate_history = False
+    ROTATION_POOL_FACTOR = 5
+    ROTATION_POOL_MIN = 100
+    ROTATION_POOL_MAX = 200
+
+    @property
+    def keep_limit(self):
+        """Titles kept per request: ``max_content``, or a wider history pool when rotating."""
+        limit = int(self.max_content_fetch)
+        if not self.rotate_history:
+            return limit
+        pool = min(max(limit * self.ROTATION_POOL_FACTOR, self.ROTATION_POOL_MIN), self.ROTATION_POOL_MAX)
+        return max(limit, pool)
+
     def __init__(self, token, api_url=None, max_content=10, library_ids=None, client_id=None, user_ids=None):
         """
         Initializes the PlexClient with the provided API URL and token.
@@ -258,7 +273,7 @@ class PlexClient(BaseHTTPClient):
                     continue  # Skip items not in the selected libraries
             
             # Check if we've reached the max content fetch limit
-            if total_items >= int(self.max_content_fetch):
+            if total_items >= self.keep_limit:
                 break
             
             if item['type'] == 'episode':
@@ -273,7 +288,7 @@ class PlexClient(BaseHTTPClient):
                 total_items += 1  # Increment total_items for movies
     
             # Allow fetching more content if we've only seen episodes from one series
-            if total_items < int(self.max_content_fetch) and len(seen_series) == 1:
+            if total_items < self.keep_limit and len(seen_series) == 1:
                 continue  # Keep looking for more items
             
         return filtered_items

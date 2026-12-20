@@ -533,3 +533,134 @@ def test_seer_follow_up_honours_the_request_delay():
         asyncio.run(sf._deliver(env, 'seer', 1, None, 2, clients))
         asyncio.run(sf._deliver(env, 'seer', 2, None, 2, clients))
     assert len(sleeps) == 1 and 4 < sleeps[0] <= 5
+
+
+# --- exclude tag (issue #591) -------------------------------------------------------------------
+
+SONARR_ENV = {**ENV, 'SONARR_API_URL': 'http://sonarr.local', 'SONARR_TOKEN': 'k',
+              'SEASON_FOLLOWUP_EXCLUDE_TAG': 'No_Prefetch'}
+TWO_SHOWS = {1: {'tvdb_id': 11, 'seasons': {1: 10, 2: 10}}, 2: {'tvdb_id': 22, 'seasons': {1: 10, 2: 10}}}
+
+
+def tagged_sonarr(series, tags=({'id': 7, 'label': 'no-prefetch'},)):
+    """A Sonarr client answering the series and tag listings, counting its GETs."""
+    client = ArrClient('sonarr', 'http://sonarr.local', 'k')
+    calls = []
+
+    async def request(method, path, **kwargs):
+        calls.append((method, path))
+        if method == 'GET' and path == 'series':
+            return 200, series
+        if method == 'GET' and path == 'tag':
+            return 200, list(tags)
+        raise AssertionError(f'unexpected {method} {path}')
+    client._request = request
+    return client, calls
+
+
+def test_has_tag_matches_by_tmdb_or_tvdb_and_reads_sonarr_once():
+    client, calls = tagged_sonarr([{'id': 1, 'tmdbId': 1, 'tags': [7]}, {'id': 2, 'tmdbId': 2, 'tags': []},
+                                   {'id': 3, 'tmdbId': 0, 'tvdbId': 33, 'tags': [7]}])
+
+    async def run():
+        return [await client.has_tag(1, None, 'no-prefetch'), await client.has_tag(2, None, 'no-prefetch'),
+                await client.has_tag(3, 33, 'no-prefetch'), await client.has_tag(4, 44, 'no-prefetch')]
+    assert asyncio.run(run()) == [True, False, True, False]
+    assert calls == [('GET', 'series'), ('GET', 'tag')]
+
+
+def test_has_tag_is_false_when_the_tag_is_not_in_sonarr():
+    client, calls = tagged_sonarr([{'id': 1, 'tmdbId': 1, 'tags': [7]}], tags=())
+    assert asyncio.run(client.has_tag(1, None, 'no-prefetch')) is False
+    assert not any(method == 'POST' for method, _ in calls)
+
+
+def test_has_tag_is_uncertain_when_a_tagged_series_cannot_be_matched():
+    client, _ = tagged_sonarr([{'id': 3, 'tvdbId': 33, 'tags': [7]}])
+    with pytest.raises(LookupError):
+        asyncio.run(client.has_tag(4, None, 'no-prefetch'))
+    assert asyncio.run(client.has_tag(4, 44, 'no-prefetch')) is False  # comparable TVDb id: not the same show
+
+
+@pytest.mark.parametrize('order', [1, -1])
+def test_has_tag_excludes_when_any_matching_series_is_tagged(order):
+    series = [{'id': 1, 'tmdbId': 10, 'tags': []}, {'id': 2, 'tmdbId': 0, 'tvdbId': 20, 'tags': [7]}][::order]
+    client, _ = tagged_sonarr(series)
+    assert asyncio.run(client.has_tag(10, 20, 'no-prefetch')) is True
+
+
+def run_tagged(db, env, plays, has_tag):
+    with patch.object(ArrClient, 'has_tag', has_tag):
+        return run_job(db, env, plays, TWO_SHOWS)
+
+
+def test_tagged_series_is_excluded_until_the_tag_is_removed(db):
+    has_tag = AsyncMock(side_effect=lambda tmdb_id, tvdb_id, label: tmdb_id == 1)
+    result, _, sender = run_tagged(db, SONARR_ENV, [play('1', 1, 10, 1), play('2', 1, 10, 1)], has_tag)
+    assert (result['excluded'], result['requested']) == (1, 1)
+    assert [call.args[2] for call in sender.await_args_list] == [2]
+    assert {call.args[2] for call in has_tag.await_args_list} == {'no-prefetch'}
+    result, _, sender = run_tagged(db, SONARR_ENV, [], AsyncMock(return_value=False))
+    assert [call.args[2] for call in sender.await_args_list] == [1]  # not marked while excluded
+
+
+def test_empty_tag_never_reads_sonarr(db):
+    has_tag = AsyncMock(return_value=True)
+    result, _, _ = run_tagged(db, {**SONARR_ENV, 'SEASON_FOLLOWUP_EXCLUDE_TAG': ''}, [play('1', 1, 10, 1)], has_tag)
+    assert result['requested'] == 1
+    has_tag.assert_not_called()
+    env = {key: value for key, value in SONARR_ENV.items() if key != 'SEASON_FOLLOWUP_EXCLUDE_TAG'}
+    result, _, _ = run_tagged(db, env, [play('2', 1, 10, 1)], has_tag)
+    assert result['requested'] == 1
+
+
+@pytest.mark.parametrize('env, reason', [
+    ({**ENV, 'SEASON_FOLLOWUP_EXCLUDE_TAG': 'no-prefetch'}, 'exclude_tag_needs_sonarr'),
+    ({**SONARR_ENV, 'SEASON_FOLLOWUP_EXCLUDE_TAG': '!!!'}, 'invalid_exclude_tag'),
+    ({**SONARR_ENV, 'SEASON_FOLLOWUP_EXCLUDE_TAG': True}, 'invalid_exclude_tag'),
+    ({**SONARR_ENV, 'SEASON_FOLLOWUP_EXCLUDE_TAG': '!!!', 'TMDB_API_KEY': ''}, 'invalid_exclude_tag'),
+])
+def test_exclude_tag_that_cannot_be_checked_stops_the_run(db, env, reason):
+    result, reader, sender = run_job(db, env, [play('1', 1, 10, 1)], TWO_SHOWS)
+    assert (result['status'], result['reason']) == ('not_configured', reason)
+    reader.assert_not_called()
+    sender.assert_not_called()
+
+
+def test_sonarr_outage_is_read_once_and_blocks_every_request(db):
+    has_tag = AsyncMock(side_effect=RuntimeError('down'))
+    result, _, sender = run_tagged(db, SONARR_ENV, [play('1', 1, 10, 1), play('2', 1, 10, 1)], has_tag)
+    assert (result['errors'], result['requested']) == (2, 0)
+    has_tag.assert_awaited_once()
+    sender.assert_not_called()
+    result, _, _ = run_tagged(db, SONARR_ENV, [], AsyncMock(return_value=False))
+    assert result['requested'] == 2  # retried next run
+
+
+def test_uncertain_show_does_not_block_the_others(db):
+    has_tag = AsyncMock(side_effect=[LookupError('unmatched'), False])
+    result, _, sender = run_tagged(db, SONARR_ENV, [play('1', 1, 10, 1), play('2', 1, 10, 1)], has_tag)
+    assert (result['errors'], result['requested']) == (1, 1)
+    assert has_tag.await_count == 2
+
+
+def test_exclude_tag_shares_the_sonarr_client_with_delivery():
+    clients = {}
+    env = {**SONARR_ENV, 'ARR_PROFILE_CONFIG': {'default_tv': PROFILE}}
+    with patch.object(ArrClient, 'request_season', AsyncMock(return_value=True)):
+        client = sf._sonarr(env, clients)
+        asyncio.run(sf._deliver(env, 'arr', 5, None, 2, clients))
+    assert clients == {'sonarr': client}
+
+
+@pytest.mark.parametrize('value', [7, 'x' * 65, '!!!', '   '])
+def test_invalid_exclude_tag_is_rejected(value):
+    from api_service.config.config import validate_season_followup_settings
+    with pytest.raises(ValueError):
+        validate_season_followup_settings({'SEASON_FOLLOWUP_EXCLUDE_TAG': value})
+
+
+def test_valid_exclude_tags_are_normalized():
+    from api_service.config.config import season_followup_exclude_label
+    assert [season_followup_exclude_label(v) for v in ('', None, 'no-prefetch', ' No_Prefetch ')] == \
+        ['', '', 'no-prefetch', 'no-prefetch']

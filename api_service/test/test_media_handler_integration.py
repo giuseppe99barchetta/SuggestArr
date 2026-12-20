@@ -878,3 +878,138 @@ async def test_taste_context_applies_when_ai_mode_comes_from_the_global_setting(
     assert llm_mock.await_count > 0
     for call_args in llm_mock.await_args_list:
         assert call_args.kwargs.get("job_context") == "Directors I love: David Lynch"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("handler_kind", ["jellyfin", "plex"])
+async def test_request_similar_media_checks_candidate_watch_providers(test_logger, handler_kind):
+    """
+    Verify streaming exclusions are checked against each candidate, not the watched source.
+
+    Args:
+        test_logger: Pytest logger fixture.
+        handler_kind: Parametrized handler type ('jellyfin' or 'plex').
+
+    Returns:
+        None.
+    """
+    seer = FakeSeerClient()
+    seer.request_media = AsyncMock(return_value=True)
+    tmdb = FakeTMDbClient()
+    # Source (id=10) and candidate 101 are on Netflix; candidate 102 is not;
+    # LLM fallback source (id=0) has no TMDb id, yet candidate 103 is on Crunchyroll.
+    excluded_map = {10: (True, "Netflix"), 101: (True, "Netflix"), 103: (True, "Crunchyroll")}
+    watch_calls = []
+
+    async def fake_watch_providers(tmdb_id, media_type):
+        """Return mock exclusion status for a candidate TMDb ID."""
+        watch_calls.append((tmdb_id, media_type))
+        return excluded_map.get(tmdb_id, (False, None))
+
+    tmdb.get_watch_providers = fake_watch_providers
+
+    if handler_kind == "jellyfin":
+        handler = JellyfinHandler(
+            jellyfin_client=FakeJellyfinClient(),
+            seer_client=seer,
+            tmdb_client=tmdb,
+            logger=test_logger,
+            max_similar_movie=5,
+            max_similar_tv=5,
+            selected_users=[deepcopy(USER)],
+            dry_run=False,
+        )
+        source_arg = [{"id": 10, "title": "Watched Source"}, {"id": 0, "title": "LLM Source"}]
+        user_arg = deepcopy(USER)
+    else:
+        handler = PlexHandler(
+            plex_client=FakePlexClient(),
+            seer_client=seer,
+            tmdb_client=tmdb,
+            logger=test_logger,
+            max_similar_movie=5,
+            max_similar_tv=5,
+            dry_run=False,
+        )
+        source_arg = [{"id": 10, "title": "Watched Source"}, {"id": 0, "title": "LLM Source"}]
+        user_arg = None
+
+    candidates = [
+        {"id": None, "title": "Missing ID"},
+        {"id": 101, "title": "Excluded Movie"},
+        {"id": 102, "title": "Allowed Movie"},
+    ]
+    await handler.request_similar_media(candidates, "movie", 5, source_arg[0], user_arg)
+    await handler.request_similar_media([{"id": 103, "title": "Excluded LLM Movie"}], "movie", 5, source_arg[1], user_arg)
+
+    assert watch_calls == [(101, "movie"), (102, "movie"), (103, "movie")]
+    requested_ids = [
+        (call.args[1] if len(call.args) > 1 else call.kwargs["media"])["id"]
+        for call in seer.request_media.await_args_list
+    ]
+    assert requested_ids == [102]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("handler_kind", ["jellyfin", "plex"])
+async def test_dry_run_checks_candidate_watch_providers(test_logger, handler_kind):
+    """
+    Verify dry-run streaming filter results reflect each candidate's watch providers.
+
+    Args:
+        test_logger: Pytest logger fixture.
+        handler_kind: Parametrized handler type ('jellyfin' or 'plex').
+
+    Returns:
+        None.
+    """
+    seer = FakeSeerClient()
+    tmdb = FakeTMDbClient()
+    excluded_map = {10: (True, "Netflix"), 201: (True, "Netflix")}
+    watch_calls = []
+
+    async def fake_watch_providers(tmdb_id, media_type):
+        """Return mock exclusion status for a candidate TMDb ID."""
+        watch_calls.append((tmdb_id, media_type))
+        return excluded_map.get(tmdb_id, (False, None))
+
+    tmdb.get_watch_providers = fake_watch_providers
+
+    if handler_kind == "jellyfin":
+        handler = JellyfinHandler(
+            jellyfin_client=FakeJellyfinClient(),
+            seer_client=seer,
+            tmdb_client=tmdb,
+            logger=test_logger,
+            max_similar_movie=5,
+            max_similar_tv=5,
+            selected_users=[deepcopy(USER)],
+            dry_run=True,
+        )
+        user_arg = deepcopy(USER)
+    else:
+        handler = PlexHandler(
+            plex_client=FakePlexClient(),
+            seer_client=seer,
+            tmdb_client=tmdb,
+            logger=test_logger,
+            max_similar_movie=5,
+            max_similar_tv=5,
+            dry_run=True,
+        )
+        user_arg = None
+
+    await handler.request_similar_media(
+        [{"id": 201, "title": "On Netflix"}, {"id": 202, "title": "Not On Netflix"}],
+        "movie",
+        5,
+        {"id": 10, "title": "Watched Source"},
+        user_arg,
+    )
+
+    assert watch_calls == [(201, "movie"), (202, "movie")]
+    by_id = {item["tmdb_id"]: item for item in handler.dry_run_items}
+    assert by_id[201]["filter_results"]["streaming"]["passed"] is False
+    assert by_id[201]["would_request"] is False
+    assert by_id[202]["filter_results"]["streaming"]["passed"] is True
+    assert by_id[202]["would_request"] is True

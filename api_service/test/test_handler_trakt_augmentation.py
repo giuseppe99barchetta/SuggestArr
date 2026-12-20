@@ -143,6 +143,27 @@ def test_merge_seeds_caps_to_max_content():
     assert merged[1]["date"] == 8
 
 
+@pytest.mark.parametrize("job_type,other", [("tv", "movie"), ("movie", "tv")])
+def test_merge_seeds_drops_other_media_type_before_cap(job_type, other):
+    """#604: newest ratings of the other type must not crowd out the job's own seeds."""
+    handler = _jellyfin_handler(None)
+    setattr(handler, f"max_similar_{other}", 0)
+    handler.max_content = 2
+    rated_other = [{"tmdb_id": f"r{i}", "media_type": other, "rating": 9, "date": 100 + i} for i in range(3)]
+    own = [{"tmdb_id": f"o{i}", "media_type": job_type, "date": i} for i in range(2)]
+    merged = handler._merge_seeds(rated_other + own)
+    assert [s["tmdb_id"] for s in merged] == ["o1", "o0"]
+
+
+def test_merge_seeds_logs_when_no_seed_of_job_type(caplog):
+    handler = _jellyfin_handler(None)
+    handler.max_similar_movie = 0
+    with caplog.at_level(logging.INFO, logger="test"):
+        merged = handler._merge_seeds([{"tmdb_id": "1", "media_type": "movie", "rating": 8, "date": 1}])
+    assert merged == []
+    assert "No seeds of this job's media type; 1 seed(s)" in caplog.text
+
+
 def _movie_item(**overrides):
     """A played Jellyfin movie item as returned by /Users/{id}/Items."""
     item = {

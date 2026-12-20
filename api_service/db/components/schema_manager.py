@@ -1,3 +1,4 @@
+import itertools
 import json
 import re
 
@@ -18,6 +19,7 @@ MYSQL_LONG_TEXT_COLUMNS = {
     'pending_requests': ('payload', 'last_error'),
     'requests': ('rationale',),
     'simkl_account_links': ('activities_json', 'last_error'),
+    'floppy_account_links': ('access_token', 'last_error'),
     'trakt_account_links': ('last_error',),
     'suggestion_feedback': ('reason_text',),
     'simkl_oauth_tokens': ('access_token', 'refresh_token'),
@@ -139,6 +141,7 @@ class SchemaManager:
                     approval_pause_mode TEXT NOT NULL DEFAULT 'inherit',
                     max_requests_per_user INTEGER NOT NULL DEFAULT 0,
                     request_limit_window_hours INTEGER NOT NULL DEFAULT 24,
+                    max_pending_approvals_per_user INTEGER NOT NULL DEFAULT 0,
                     is_system INTEGER DEFAULT 0,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -214,7 +217,8 @@ class SchemaManager:
                     seer_created_at TIMESTAMP NULL,
                     seer_instance TEXT,
                     unavailable_since TIMESTAMP NULL,
-                    UNIQUE(tmdb_id, media_type)
+                    user_key TEXT NOT NULL DEFAULT '',
+                    UNIQUE(tmdb_id, media_type, user_key)
                 )
             """,
             'request_replacements': """
@@ -494,6 +498,21 @@ class SchemaManager:
                     UNIQUE (user_id, media_user_identity_id, tmdb_id, media_type)
                 )
             """,
+            'floppy_account_links': """
+                CREATE TABLE IF NOT EXISTS floppy_account_links (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    media_user_identity_id INTEGER NOT NULL,
+                    access_token TEXT NOT NULL,
+                    floppy_url TEXT,
+                    status TEXT NOT NULL DEFAULT 'connected',
+                    last_synced_at TIMESTAMP,
+                    last_error TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (media_user_identity_id) REFERENCES media_user_identities(id) ON DELETE CASCADE,
+                    UNIQUE (media_user_identity_id)
+                )
+            """,
             'simkl_account_links': """
                 CREATE TABLE IF NOT EXISTS simkl_account_links (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -622,8 +641,17 @@ class SchemaManager:
         self._migrate_execution_history()
         self._migrate_request_expiry()
         self._migrate_queue_outage()
+        try:
+            self._migrate_pending_user_key()
+        except DatabaseError as exc:
+            # The rest of the app and the job scheduler must not stop for this one table.
+            self.logger.error(
+                "pending_requests was NOT migrated to one suggestion per title and media user: %s. "
+                "SuggestArr keeps running, but saving or delivering suggestions may fail until this is "
+                "fixed; the migration is retried on every start.", exc)
         self._migrate_media_availability()
         self._migrate_watched_media()
+        self._migrate_floppy_links()
         self._migrate_suggestion_feedback()
         self._widen_mysql_overview_columns()
         self._widen_mysql_long_text_columns()
@@ -769,6 +797,204 @@ class SchemaManager:
         clauses += ["DROP PRIMARY KEY", f"ADD PRIMARY KEY ({', '.join(key)})"] + readd
         return f"ALTER TABLE {table} " + ', '.join(clauses)
 
+    _MYSQL_PENDING_IDENTITY = "UNIQUE KEY uniq_pending_identity (tmdb_id(191), media_type(64), user_key)"
+
+    def _migrate_pending_user_key(self):
+        """
+        Move ``pending_requests`` from one row per title to one row per title and media user (#601).
+
+        Adds ``user_key`` (``COALESCE(user_id, '')``: a UNIQUE over a NULL user would never match)
+        and swaps ``UNIQUE(tmdb_id, media_type)`` for ``UNIQUE(tmdb_id, media_type, user_key)``.
+        Legacy tables may have no per-title key at all and hold duplicate rows: those are merged by
+        :meth:`_merge_pending_duplicates` before the new key is added.
+
+        Idempotent and safe to resume: each step checks the live schema. SQLite rebuilds the table
+        in one transaction, PostgreSQL alters it in one, MySQL (whose DDL commits on its own)
+        backfills and merges before the key swap, so a run stopped halfway does both again next time.
+
+        Raises:
+            DatabaseError: When the migration fails (the transaction is rolled back).
+        """
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                columns = self._column_names(cursor, 'pending_requests')
+                keys = self._unique_keys(cursor, 'pending_requests')
+                old = [name for name, cols in keys.items() if sorted(cols) == ['media_type', 'tmdb_id']]
+                has_new = any(sorted(cols) == ['media_type', 'tmdb_id', 'user_key'] for cols in keys.values())
+                if 'user_key' in columns and not old and has_new:
+                    return
+                self.logger.info("Migrating pending_requests to one suggestion per title and media user...")
+                try:
+                    if self.db_type == 'sqlite':
+                        self._rebuild_sqlite_pending_requests(cursor)
+                    elif self.db_type == 'postgres':
+                        if 'user_key' not in columns:
+                            cursor.execute("ALTER TABLE pending_requests ADD COLUMN user_key TEXT NOT NULL DEFAULT ''")
+                        if not has_new:
+                            cursor.execute("UPDATE pending_requests SET user_key=COALESCE(user_id, '')")
+                            self._merge_pending_duplicates(cursor, ("{}.tmdb_id", "{}.media_type", "{}.user_key"))
+                        for name in old:
+                            cursor.execute(f'ALTER TABLE pending_requests DROP CONSTRAINT "{name}"')
+                        if not has_new:
+                            cursor.execute("ALTER TABLE pending_requests ADD CONSTRAINT uniq_pending_identity "
+                                           "UNIQUE (tmdb_id, media_type, user_key)")
+                    else:
+                        if 'user_key' not in columns:
+                            cursor.execute("ALTER TABLE pending_requests ADD COLUMN user_key VARCHAR(191) "
+                                           "NOT NULL DEFAULT ''")
+                        if not has_new:
+                            cursor.execute("UPDATE pending_requests SET user_key=COALESCE(user_id, '')")
+                            conn.commit()
+                            # Same prefixes as the key, so rows equal for it are equal here too.
+                            self._merge_pending_duplicates(
+                                cursor, ("LEFT({}.tmdb_id, 191)", "LEFT({}.media_type, 64)", "{}.user_key"))
+                            conn.commit()
+                        clauses = [f"DROP INDEX `{name}`" for name in old]
+                        if not has_new:
+                            clauses.append(f"ADD {self._MYSQL_PENDING_IDENTITY}")
+                        cursor.execute("ALTER TABLE pending_requests " + ', '.join(clauses))
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+        except Exception as exc:
+            raise DatabaseError(error=f"pending_requests user key migration failed: {exc}",
+                                db_type=self.db_type) from exc
+
+    # Which row of a duplicate group survives: the one furthest along in delivery, then the oldest.
+    # ``{}`` is the table alias.
+    _PENDING_KEEP_RANK = ("CASE {}.status WHEN 'submitted' THEN 0 WHEN 'submitting' THEN 1 WHEN 'queued' THEN 2 "
+                          "WHEN 'awaiting_approval' THEN 3 WHEN 'failed' THEN 4 WHEN 'rejected' THEN 5 ELSE 6 END")
+    _PENDING_BACKUP = 'pending_requests_duplicates_backup'
+
+    def _merge_pending_duplicates(self, cursor, identity):
+        """
+        Keep one ``pending_requests`` row per new-key identity so the per-user UNIQUE key can be added.
+
+        Legacy tables without a per-title key hold several rows for one title and user. The database
+        compares them (``identity``: the key's expressions, ``{}`` being the table alias), so MySQL's case
+        and trailing-space rules of the column collation apply exactly as they will for the key. A row is
+        dropped when another one of its group ranks higher (:attr:`_PENDING_KEEP_RANK`, then lower id);
+        plain EXISTS instead of a window function, which MySQL 5.7 lacks.
+
+        Dropped rows are copied to ``pending_requests_duplicates_backup`` (all columns plus ``backed_up_at``)
+        before being deleted; the caller commits both together. A backup table left with other columns is
+        not reused: the next free ``_2``, ``_3``... name is.
+
+        Args:
+            cursor: Cursor of the migration's connection.
+            identity: Templates of the expressions the new UNIQUE key compares.
+
+        Raises:
+            RuntimeError: When the backup did not receive every row; nothing is deleted then.
+        """
+        same = ' AND '.join(f"{part.format('q')} = {part.format('p')}" for part in identity)
+        rank_p, rank_q = self._PENDING_KEEP_RANK.format('p'), self._PENDING_KEEP_RANK.format('q')
+        cursor.execute(f"SELECT p.id FROM pending_requests p WHERE EXISTS (SELECT 1 FROM pending_requests q "
+                       f"WHERE {same} AND ({rank_q} < {rank_p} OR ({rank_q} = {rank_p} AND q.id < p.id)))")
+        ids = [row[0] for row in cursor.fetchall()]
+        if not ids:
+            return
+        source = self._column_names(cursor, 'pending_requests')
+        for suffix in itertools.count(1):
+            backup = self._PENDING_BACKUP + (f'_{suffix}' if suffix > 1 else '')
+            existing = self._column_names(cursor, backup)
+            if not existing or existing >= source | {'backed_up_at'}:
+                break
+        cursor.execute(f"CREATE TABLE IF NOT EXISTS {backup} AS SELECT pending_requests.*, "
+                       f"CURRENT_TIMESTAMP AS backed_up_at FROM pending_requests WHERE 1 = 0")
+        names = ', '.join(sorted(source))
+        marks = ', '.join(['?' if self.db_type == 'sqlite' else '%s'] * len(ids))
+        cursor.execute(f"INSERT INTO {backup} ({names}, backed_up_at) "
+                       f"SELECT {names}, CURRENT_TIMESTAMP FROM pending_requests WHERE id IN ({marks})", ids)
+        if cursor.rowcount != len(ids):
+            raise RuntimeError(f"copied {cursor.rowcount} of {len(ids)} duplicate rows to {backup}; nothing deleted")
+        cursor.execute(f"DELETE FROM pending_requests WHERE id IN ({marks})", ids)
+        self.logger.warning("pending_requests held %d duplicate suggestion row(s) for the same title and media user: "
+                            "kept one per title and user, moved the others to %s", len(ids), backup)
+
+    def _column_names(self, cursor, table):
+        """Return the set of column names of ``table``."""
+        if self.db_type == 'sqlite':
+            cursor.execute(f'PRAGMA table_info({table})')
+            return {row[1] for row in cursor.fetchall()}
+        if self.db_type == 'postgres':
+            cursor.execute("SELECT column_name FROM information_schema.columns "
+                           "WHERE table_name = %s AND table_schema = current_schema()", (table,))
+            return {row[0] for row in cursor.fetchall()}
+        cursor.execute("SELECT column_name FROM information_schema.columns "
+                       "WHERE table_name = %s AND table_schema = DATABASE()", (table,))
+        return {row[0] for row in cursor.fetchall()}
+
+    def _unique_keys(self, cursor, table):
+        """Return ``{name: [columns]}`` for the UNIQUE keys of ``table``, primary key excluded."""
+        keys = {}
+        if self.db_type == 'sqlite':
+            cursor.execute(f'PRAGMA index_list({table})')
+            for name in [row[1] for row in cursor.fetchall() if row[2] and row[3] != 'pk']:
+                cursor.execute(f'PRAGMA index_info("{name}")')
+                keys[name] = [row[2] for row in sorted(cursor.fetchall(), key=lambda row: row[0])]
+        elif self.db_type == 'postgres':
+            cursor.execute(
+                "SELECT tc.constraint_name, kcu.column_name FROM information_schema.table_constraints tc "
+                "JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = tc.constraint_name "
+                "AND kcu.table_schema = tc.table_schema AND kcu.table_name = tc.table_name "
+                "WHERE tc.table_name = %s AND tc.table_schema = current_schema() "
+                "AND tc.constraint_type = 'UNIQUE' ORDER BY kcu.ordinal_position",
+                (table,),
+            )
+            for name, column in cursor.fetchall():
+                keys.setdefault(name, []).append(column)
+        else:
+            cursor.execute(f"SHOW INDEX FROM {table}")
+            for row in sorted(cursor.fetchall(), key=lambda row: (row[2], row[3])):
+                if not int(row[1]) and row[2] != 'PRIMARY':
+                    keys.setdefault(row[2], []).append(row[4])
+        return keys
+
+    def _rebuild_sqlite_pending_requests(self, cursor):
+        """
+        Recreate SQLite's ``pending_requests`` with ``user_key`` and the per-user UNIQUE key.
+
+        Unlike :meth:`_rebuild_sqlite_table_with_key` it keeps ``id`` AUTOINCREMENT and its
+        ``sqlite_sequence`` value: ids are referenced by request_replacements and the public API,
+        so a deleted id must never come back.
+        """
+        cursor.execute('PRAGMA table_info(pending_requests)')
+        columns = [row for row in cursor.fetchall() if row[1] != 'user_key']
+        cursor.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'pending_requests' "
+                       "AND sql IS NOT NULL")
+        indexes = [row[0] for row in cursor.fetchall()]
+        definitions = []
+        for _cid, name, kind, notnull, default, _pk in columns:
+            column = f'"{name}" {kind}'.rstrip()
+            if name == 'id':
+                column += ' PRIMARY KEY AUTOINCREMENT'
+            elif notnull:
+                column += ' NOT NULL'
+            if default is not None:
+                column += f' DEFAULT {default}'
+            definitions.append(column)
+        definitions += ["\"user_key\" TEXT NOT NULL DEFAULT ''", 'UNIQUE(tmdb_id, media_type, user_key)']
+        names = ', '.join(f'"{column[1]}"' for column in columns)
+
+        cursor.execute('BEGIN')
+        self._merge_pending_duplicates(cursor, ("{}.tmdb_id", "{}.media_type", "COALESCE({}.user_id, '')"))
+        cursor.execute("SELECT seq FROM sqlite_sequence WHERE name = 'pending_requests'")
+        row = cursor.fetchone()
+        sequence = row[0] if row else 0
+        cursor.execute(f"CREATE TABLE pending_requests__new ({', '.join(definitions)})")
+        cursor.execute(f"INSERT INTO pending_requests__new ({names}, user_key) "
+                       f"SELECT {names}, COALESCE(user_id, '') FROM pending_requests")
+        cursor.execute("DROP TABLE pending_requests")
+        cursor.execute("ALTER TABLE pending_requests__new RENAME TO pending_requests")
+        for index_sql in indexes:
+            cursor.execute(index_sql)
+        cursor.execute("DELETE FROM sqlite_sequence WHERE name = 'pending_requests'")
+        cursor.execute("INSERT INTO sqlite_sequence (name, seq) SELECT 'pending_requests', "
+                       "MAX(?, COALESCE(MAX(id), 0)) FROM pending_requests", (sequence,))
+
     def _create_api_key_indexes(self):
         """Create API-key lookup indexes after the table exists."""
         try:
@@ -844,6 +1070,26 @@ class SchemaManager:
                 cursor.execute('ALTER TABLE watched_media ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0')
             if 'watched_at' not in existing:
                 cursor.execute('ALTER TABLE watched_media ADD COLUMN watched_at TIMESTAMP NULL')
+            conn.commit()
+
+    def _migrate_floppy_links(self):
+        """Add ``floppy_account_links.floppy_url``: the server a token was verified for.
+
+        Rows without it are treated as needing a new link, so a token is never sent elsewhere.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            if self.db_type == 'sqlite':
+                cursor.execute('PRAGMA table_info(floppy_account_links)')
+                existing = {row[1] for row in cursor.fetchall()}
+            elif self.db_type == 'postgres':
+                cursor.execute("SELECT column_name FROM information_schema.columns WHERE table_name='floppy_account_links'")
+                existing = {row[0] for row in cursor.fetchall()}
+            else:
+                cursor.execute('SHOW COLUMNS FROM floppy_account_links')
+                existing = {row[0] for row in cursor.fetchall()}
+            if 'floppy_url' not in existing:
+                cursor.execute('ALTER TABLE floppy_account_links ADD COLUMN floppy_url VARCHAR(512) NULL')
             conn.commit()
 
     def _migrate_queue_outage(self):
@@ -1035,10 +1281,7 @@ class SchemaManager:
                     "UNIQUE KEY uniq_metadata_media_type (media_id, media_type)"
                 )
             elif table_name == 'pending_requests':
-                query = query.replace(
-                    "UNIQUE(tmdb_id, media_type)",
-                    "UNIQUE KEY uniq_pending_tmdb_media_type (tmdb_id(191), media_type(191))"
-                )
+                query = query.replace("UNIQUE(tmdb_id, media_type, user_key)", self._MYSQL_PENDING_IDENTITY)
             # MariaDB turns an over-long UNIQUE into a hash index on its own; MySQL refuses it
             # (error 1071), so these keys are prefixed too.
             elif table_name == 'media_user_identities':
@@ -1236,6 +1479,7 @@ class SchemaManager:
                 # Identity comparisons require the exact timestamp returned by Seer.
                 query = query.replace('seer_created_at TIMESTAMP NULL', 'seer_created_at TIMESTAMP(6) NULL')
                 query = query.replace('seer_instance VARCHAR(512)', 'seer_instance TEXT')
+                query = query.replace("user_key VARCHAR(512)", "user_key VARCHAR(191)")
 
             for column in MYSQL_LONG_TEXT_COLUMNS.get(table_name, ()):
                 query = re.sub(rf"(\b{column}\s+)VARCHAR\(512\)", r"\1LONGTEXT", query)
@@ -1685,6 +1929,7 @@ class SchemaManager:
                     'approval_pause_mode': ("VARCHAR(20) NOT NULL DEFAULT 'inherit'" if self.db_type in ['mysql', 'mariadb'] else "TEXT NOT NULL DEFAULT 'inherit'"),
                     'max_requests_per_user': "INTEGER NOT NULL DEFAULT 0",
                     'request_limit_window_hours': "INTEGER NOT NULL DEFAULT 24",
+                    'max_pending_approvals_per_user': "INTEGER NOT NULL DEFAULT 0",
                 }
                 for column, definition in additions.items():
                     if column not in existing_columns:

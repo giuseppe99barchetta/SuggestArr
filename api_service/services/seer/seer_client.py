@@ -544,8 +544,10 @@ class SeerClient(BaseHTTPClient):
         if not self._can_enqueue(media_type):
             return False
 
-        # Fast intra-process guard (asyncio is single-threaded: check+add are atomic)
-        if (media_type, tmdb_id) in self.pending_requests:
+        user_id = user.get('id') if user else None
+        # Fast intra-process guard (asyncio is single-threaded: check+add are atomic). Per media
+        # user: the queue decides whether another user may get the same title (#601).
+        if (media_type, tmdb_id, user_id) in self.pending_requests:
             self.logger.debug("Skipping duplicate request for %s (ID: %s)", media_type, tmdb_id)
             return False
 
@@ -560,11 +562,10 @@ class SeerClient(BaseHTTPClient):
             return False
 
         # Mark in-memory to short-circuit further calls within this run
-        self.pending_requests.add((media_type, tmdb_id))
+        self.pending_requests.add((media_type, tmdb_id, user_id))
 
         payload = self._build_seer_payload(media_type, media, source=source, user=user,
                                            is_anime=is_anime, rationale=rationale)
-        user_id = user.get('id') if user else None
 
         if user:
             db.save_user(user)

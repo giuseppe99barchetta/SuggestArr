@@ -227,7 +227,7 @@ paths:
       parameters:
         - {name: page, in: query, schema: {type: integer, minimum: 1}}
         - {name: per_page, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
-        - {name: status, in: query, schema: {type: string, default: awaiting_approval, enum: [all, awaiting_approval, queued, submitting, submitted, rejected, failed, blacklisted]}}
+        - {name: status, in: query, schema: {type: string, default: awaiting_approval, enum: [all, awaiting_approval, queued, submitting, submitted, rejected, failed, already_requested, blacklisted]}}
         - {name: media_type, in: query, schema: {type: string, default: all, enum: [all, movie, tv]}}
         - {name: search, in: query, schema: {type: string, maxLength: 100}, description: Match a title or TMDb ID.}
         - {name: user_id, in: query, schema: {type: string}, description: Filter by media-service user ID when permitted by the installation visibility policy.}
@@ -445,6 +445,7 @@ components:
             submitted: {type: integer, minimum: 0}
             rejected: {type: integer, minimum: 0}
             failed: {type: integer, minimum: 0}
+            already_requested: {type: integer, minimum: 0}
             blacklisted: {type: integer, minimum: 0}
     QueueStatistics:
       type: object
@@ -463,7 +464,10 @@ components:
         id: {type: integer}
         tmdb_id: {type: string}
         media_type: {type: string, enum: [movie, tv]}
-        status: {type: string, enum: [awaiting_approval, queued, submitting, submitted, rejected, failed, blacklisted]}
+        status:
+          type: string
+          enum: [awaiting_approval, queued, submitting, submitted, rejected, failed, already_requested, blacklisted]
+          description: already_requested means the title was approved or requested for another media user.
         created_at: {type: [string, 'null'], format: date-time}
         job_id: {type: [integer, 'null']}
         execution_id: {type: [integer, 'null'], description: Job run that queued this delivery.}
@@ -556,7 +560,7 @@ components:
         pages: {type: integer, minimum: 1}
     Job:
       type: object
-      required: [id, name, job_type, enabled, media_type, filters, schedule_type, schedule_value, max_results, user_ids, is_system, owner_id, pause_if_pending_requests, prevent_suggestions_if_unwatched, unwatched_suggestion_days, delivery_mode, seer_identity_mode, request_profiles, approval_pause_mode, max_requests_per_user, request_limit_window_hours, created_at, updated_at]
+      required: [id, name, job_type, enabled, media_type, filters, schedule_type, schedule_value, max_results, user_ids, is_system, owner_id, pause_if_pending_requests, prevent_suggestions_if_unwatched, unwatched_suggestion_days, delivery_mode, seer_identity_mode, request_profiles, approval_pause_mode, max_requests_per_user, request_limit_window_hours, max_pending_approvals_per_user, created_at, updated_at]
       properties:
         id: {type: integer}
         name: {type: string}
@@ -579,6 +583,7 @@ components:
         approval_pause_mode: {type: string, enum: [inherit, always, never]}
         max_requests_per_user: {type: integer, minimum: 0, description: Maximum automated requests for one media user in the rolling window; zero disables this guardrail.}
         request_limit_window_hours: {type: integer, minimum: 1, maximum: 8760}
+        max_pending_approvals_per_user: {type: integer, minimum: 0, maximum: 1000, description: Maximum suggestions awaiting approval for one media user in this job; users at the limit are skipped. Zero disables it. Only applies when the job's suggestions need approval.}
         created_at: {type: [string, 'null'], format: date-time}
         updated_at: {type: [string, 'null'], format: date-time}
     Run:
@@ -605,7 +610,7 @@ components:
               id: {type: integer, description: Delivery ID.}
               execution_id: {type: integer, description: Parent job run ID.}
               job_id: {type: integer}
-              status: {type: string, enum: [awaiting_approval, queued, submitting, submitted, rejected, failed]}
+              status: {type: string, enum: [awaiting_approval, queued, submitting, submitted, rejected, failed, already_requested]}
               retry_count: {type: integer, minimum: 0}
               last_attempt_at: {type: [string, 'null'], format: date-time}
               next_attempt_at: {type: [string, 'null'], format: date-time}

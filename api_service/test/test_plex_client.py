@@ -488,3 +488,28 @@ class TestSafeJsonDecode(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestRotationPool(unittest.IsolatedAsyncioTestCase):
+    """AI history rotation needs a wider pool than max_content to draw from."""
+
+    METADATA = [{'type': 'movie', 'title': f'M{i}'} for i in range(50)]
+
+    async def test_without_rotation_keeps_only_max_content(self):
+        result = await _make_client(max_content=10).filter_recent_items(self.METADATA)
+        self.assertEqual([i['title'] for i in result], [f'M{i}' for i in range(10)])
+
+    async def test_rotation_keeps_a_wider_pool_with_the_oldest_titles(self):
+        client = _make_client(max_content=10)
+        client.rotate_history = True
+        result = await client.filter_recent_items(self.METADATA)
+        self.assertEqual(len(result), 50)
+
+    async def test_rotation_pool_is_capped(self):
+        client = _make_client(max_content=10)
+        client.rotate_history = True
+        result = await client.filter_recent_items([{'type': 'movie', 'title': str(i)} for i in range(500)])
+        self.assertEqual(len(result), 100)
+        client.max_content_fetch = 80
+        result = await client.filter_recent_items([{'type': 'movie', 'title': str(i)} for i in range(500)])
+        self.assertEqual(len(result), 200)

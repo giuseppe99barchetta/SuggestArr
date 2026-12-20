@@ -1,4 +1,4 @@
-"""httpx transport that only talks to public addresses, and only to the address it just checked.
+"""httpx2 transport that only talks to public addresses, and only to the address it just checked.
 
 Used for AI providers whose address a person chose: a preflight check alone leaves a gap between the
 check and the connection (DNS can answer differently the second time), so the check happens here, on
@@ -7,7 +7,7 @@ the very addresses the connection then uses.
 import asyncio
 import socket
 
-import httpx
+import httpx2 as httpx
 
 from api_service.utils.ssrf_guard import validate_address
 

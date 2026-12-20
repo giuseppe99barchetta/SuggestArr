@@ -70,6 +70,65 @@ async def test_trakt_public_reads_never_send_oauth_and_resume_midpage():
         assert 'Authorization' not in kwargs['headers']
         assert kwargs['allow_redirects'] is False
     assert session.calls[1][2]['params'] == {'page': 1, 'limit': 100}
+    assert [call[1] for call in session.calls] == ['https://api.trakt.tv/users/alice/lists/favorites',
+                                                    'https://api.trakt.tv/users/alice/lists/favorites/items']
+
+
+SMART_URL = 'https://app.trakt.tv/lists/smart/view/seasonal-658acf6d60a94f8d'
+
+
+@pytest.mark.parametrize('url,expected', [
+    (SMART_URL, (None, 'seasonal-658acf6d60a94f8d')),
+    ('https://app.trakt.tv/lists/smart/view/shows-trending-streaming-now-highly-rated-c85e32d3ff34f20b',
+     (None, 'shows-trending-streaming-now-highly-rated-c85e32d3ff34f20b')),
+    (SMART_URL + '/', (None, 'seasonal-658acf6d60a94f8d')),
+    (SMART_URL.replace('app.trakt.tv', 'trakt.tv'), (None, 'seasonal-658acf6d60a94f8d')),
+    (SMART_URL.replace('app.trakt.tv', 'www.trakt.tv'), (None, 'seasonal-658acf6d60a94f8d')),
+    (TRAKT_URL.replace('trakt.tv', 'app.trakt.tv'), ('alice', 'favorites')),
+])
+def test_trakt_smart_and_app_urls(url, expected):
+    assert parse_list_url('trakt', url) == expected
+
+
+@pytest.mark.parametrize('url', [
+    SMART_URL.replace('https:', 'http:'), SMART_URL + '?sort=rank', SMART_URL + '#top',
+    SMART_URL.replace('app.trakt.tv', 'user:pw@app.trakt.tv'), SMART_URL.replace('app.trakt.tv', 'app.trakt.tv.evil.test'),
+    'https://app.trakt.tv/lists/smart/view/', 'https://app.trakt.tv/lists/smart/edit/seasonal-658acf6d60a94f8d',
+    SMART_URL + '/items', SMART_URL.replace('app.trakt.tv', 'app.trakt.tv:8443'),
+])
+def test_untrusted_trakt_smart_urls_rejected(url):
+    with pytest.raises(PublicListError):
+        parse_list_url('trakt', url)
+
+
+def test_mdblist_does_not_accept_the_trakt_app_host():
+    with pytest.raises(PublicListError):
+        parse_list_url('mdblist', URL.replace('mdblist.com', 'app.trakt.tv'))
+
+
+@pytest.mark.asyncio
+async def test_trakt_smart_list_reads_the_smart_list_endpoints_without_oauth():
+    show = {'rank': 1, 'type': 'show', 'show': {'title': 'House of the Dragon', 'ids': {'tmdb': 94997}}}
+    session = FakeSession([FakeResponse(200, {'privacy': 'public', 'name': 'Seasonal'}),
+                           FakeResponse(200, [show], {'X-Pagination-Page-Count': '1'})])
+    client = TraktClient('client', access_token='private-token', session=session, db=MagicMock())
+    assert (await client.public_list_info(SMART_URL))['name'] == 'Seasonal'
+    items, more = await client.public_list_page(SMART_URL, 0)
+    assert not more
+    assert normalize_list_item(items[0]) == {'tmdb_id': '94997', 'media_type': 'tv', 'title': 'House of the Dragon'}
+    assert [call[1] for call in session.calls] == ['https://api.trakt.tv/smart-lists/seasonal-658acf6d60a94f8d',
+                                                    'https://api.trakt.tv/smart-lists/seasonal-658acf6d60a94f8d/items']
+    assert session.calls[1][2]['params'] == {'page': 1, 'limit': 100}
+    for _, _, kwargs in session.calls:
+        assert 'Authorization' not in kwargs['headers']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('metadata', [{}, {'privacy': 'private', 'name': 'Mine'}])
+async def test_trakt_smart_list_unknown_or_private_is_rejected(metadata):
+    client = TraktClient('client', session=FakeSession([FakeResponse(200, metadata)]), db=MagicMock())
+    with pytest.raises(PublicListError):
+        await client.public_list_info(SMART_URL)
 
 
 @pytest.mark.asyncio

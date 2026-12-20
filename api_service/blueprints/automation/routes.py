@@ -203,7 +203,8 @@ def _visible_request_user_ids(db):
 @automation_bp.route('/requests/workflow', methods=['GET'])
 def request_workflow():
     status = request.args.get('status', 'awaiting_approval')
-    if status not in ('all', 'awaiting_approval', 'queued', 'submitting', 'submitted', 'rejected', 'failed', 'blacklisted'):
+    if status not in ('all', 'awaiting_approval', 'queued', 'submitting', 'submitted', 'rejected', 'failed',
+                      'already_requested', 'blacklisted'):
         return jsonify({'status': 'error', 'message': 'Invalid status'}), 400
     try:
         page = max(1, int(request.args.get('page', 1)))
@@ -307,6 +308,7 @@ def _decide_workflow(approve, blacklist=False):
     changed = db.decide_suggestions(
         ids, scope.owner_id, int(g.current_user['id']), approve, blacklist, profiles=profile,
         include_unassigned=scope.include_unassigned, report=report,
+        is_admin=g.current_user.get('role') == 'admin',
         # Blacklisting bans this title, not the job's slot: an alternative is still offered.
         replace_rejected=not approve and load_env_vars().get('REPLACE_REJECTED_REQUESTS') is True)
     return jsonify({'status': 'success', 'updated': changed,

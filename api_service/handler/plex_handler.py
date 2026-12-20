@@ -17,7 +17,7 @@ def to_ascii(value):
     return unicodedata.normalize('NFKD', value)
 
 class PlexHandler(BaseMediaHandler):
-    def __init__(self, plex_client: PlexClient, seer_client, tmdb_client, logger, max_similar_movie, max_similar_tv, library_anime_map=None, use_llm=None, request_delay=0, honor_seer_discovery=False, seer_discovered_ids=None, dry_run=False, max_total_requests=None, trakt_augmentor=None, selected_users=None, max_content=10, feedback_repository=None, feedback_owner_id=None, feedback_media_service=None, watched_history_repository=None, simkl_augmentor=None):
+    def __init__(self, plex_client: PlexClient, seer_client, tmdb_client, logger, max_similar_movie, max_similar_tv, library_anime_map=None, use_llm=None, request_delay=0, honor_seer_discovery=False, seer_discovered_ids=None, dry_run=False, max_total_requests=None, trakt_augmentor=None, selected_users=None, max_content=10, feedback_repository=None, feedback_owner_id=None, feedback_media_service=None, watched_history_repository=None, simkl_augmentor=None, floppy_augmentor=None):
         """
         Initialize PlexHandler with clients and parameters.
         :param plex_client: Plex API client
@@ -53,6 +53,7 @@ class PlexHandler(BaseMediaHandler):
             feedback_media_service=feedback_media_service,
             watched_history_repository=watched_history_repository,
             simkl_augmentor=simkl_augmentor,
+            floppy_augmentor=floppy_augmentor,
         )
         self.plex_client = plex_client
         self.selected_users = selected_users or []
@@ -154,10 +155,10 @@ class PlexHandler(BaseMediaHandler):
     async def _collect_trakt_seeds(self):
         """Fetch watch-tracker seeds for all linked users, without processing.
 
-        Covers both Trakt and Simkl; a user linked to both contributes from
+        Covers Trakt, Simkl and Floppy; a user linked to both contributes from
         each, and any title they share collapses during the seed merge.
         """
-        if not (self.trakt_augmentor or self.simkl_augmentor or self.watched_history_repository) or not self.selected_users:
+        if not (self.trakt_augmentor or self.simkl_augmentor or self.floppy_augmentor or self.watched_history_repository) or not self.selected_users:
             return []
 
         db = DatabaseManager()
@@ -172,6 +173,7 @@ class PlexHandler(BaseMediaHandler):
             seeds = await self._augment_user_trakt(identity["id"])
             seeds.extend(self._augment_user_managed_history(identity['id']))
             seeds += await self._augment_user_simkl(identity["id"])
+            seeds += await self._augment_user_floppy(identity["id"])
             if seeds:
                 for seed in seeds:
                     seed['user_id'] = external_id
@@ -205,7 +207,7 @@ class PlexHandler(BaseMediaHandler):
 
     async def _process_merged_seeds(self, seeds, user_id=None):
         """Process merged seeds: dispatch to LLM or non-LLM path."""
-        if not seeds:
+        if not seeds or self._user_at_pending_cap(user_id):
             return
 
         if self.use_llm:
@@ -271,7 +273,20 @@ class PlexHandler(BaseMediaHandler):
         await self.request_similar_media([media], item_type, 1, source_obj, user_id=user_id)
 
     async def request_similar_media(self, media_ids, media_type, max_items, source_tmdb_obj, is_anime=False, user_id=None):
-        """Request similar media (movie/TV show) via the Seer service."""
+        """
+        Request similar media (movie/TV show) via the Seer service.
+
+        Args:
+            media_ids: Candidate TMDb media dicts to evaluate and request.
+            media_type: Media type string ('movie' or 'tv').
+            max_items: Maximum number of similar items to request for this source.
+            source_tmdb_obj: TMDb dict for the watched seed item.
+            is_anime: Whether the seed/candidates belong to an anime library.
+            user_id: Optional Plex user ID associated with the seed.
+
+        Returns:
+            None.
+        """
         self.logger.debug(f"Requesting {max_items} similar media (anime={is_anime})")
         if not media_ids:
             self.logger.debug("No similar media found after filtering for source %s.", source_tmdb_obj.get('id') if isinstance(source_tmdb_obj, dict) else '?')
@@ -305,7 +320,7 @@ class PlexHandler(BaseMediaHandler):
                     self.honor_seer_discovery
                     and f"{media_type}:{media_id}" in self.seer_discovered_ids
                 )
-                in_excluded_streaming_service, provider = await self.tmdb_client.get_watch_providers(source_tmdb_obj['id'], media_type)
+                in_excluded_streaming_service, provider = await self.tmdb_client.get_watch_providers(media_id, media_type)
 
                 filter_results = media.get('filter_results', {'passed': True})
                 filter_results['streaming'] = {
@@ -386,24 +401,18 @@ class PlexHandler(BaseMediaHandler):
         tmdb_ids_to_check = [str(m.get('id')) for m in media_to_process if m.get('id')]
         already_requested_set = await self.seer_client.check_requests_exist_batch(media_type, tmdb_ids_to_check)
 
-        # 2. Get watch providers once (if source is not ai_search/fallback)
-        in_excluded_streaming_service = False
-        provider = None
-        if source_tmdb_obj.get('id') != 0:
-            in_excluded_streaming_service, provider = await self.tmdb_client.get_watch_providers(source_tmdb_obj['id'], media_type)
-        
-        if in_excluded_streaming_service:
-            self.logger.info(f"Skipping all similar {media_type} for source {source_tmdb_obj.get('id')}: source is on excluded service {provider}")
-            return
-
         tasks = []
         local_content_set = self.existing_content_sets.get(media_type, set())
 
         for media in media_to_process:
             if not isinstance(media, dict):
                 continue
-            
-            media_id = str(media.get('id'))
+
+            raw_media_id = media.get('id')
+            if not raw_media_id:
+                continue
+
+            media_id = str(raw_media_id)
             media_title = media.get('title') or media.get('name') or 'Unknown'
             if media_title is not None and isinstance(media_title, str):
                 media_title = to_ascii(media_title)
@@ -423,6 +432,16 @@ class PlexHandler(BaseMediaHandler):
                     "Skipping [%s, %s]: already discovered/requested in Seer.",
                     media_type,
                     media_title,
+                )
+                continue
+
+            in_excluded_streaming_service, provider = await self.tmdb_client.get_watch_providers(raw_media_id, media_type)
+            if in_excluded_streaming_service:
+                self.logger.info(
+                    "Skipping [%s, %s]: available on excluded streaming service %s.",
+                    media_type,
+                    media_title,
+                    provider,
                 )
                 continue
 

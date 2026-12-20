@@ -177,6 +177,52 @@
       </label>
     </div>
 
+    <!-- Country of origin: where TMDb says the title comes from -->
+    <div class="flex flex-col">
+      <label class="ui-label">
+        Countries of Origin
+        <select class="ui-input" value="" @change="addCountry('with_origin_country', $event.target.value); $event.target.value = ''">
+          <option value="">Add a country...</option>
+          <option v-for="country in availableCountries" :key="country.iso_3166_1" :value="country.iso_3166_1">{{ country.english_name }}</option>
+        </select>
+      </label>
+      <div v-if="(localFilters.with_origin_country || []).length" class="mt-2 flex flex-wrap gap-2">
+        <button
+          v-for="code in localFilters.with_origin_country"
+          :key="code"
+          type="button"
+          class="cursor-pointer rounded-[8px] border px-3 py-2 text-sm transition border-good bg-good/10 text-good"
+          :aria-label="`Remove ${countryName(code)}`"
+          @click="removeCountry('with_origin_country', code)"
+        >
+          {{ countryName(code) }} <i aria-hidden="true" class="fas fa-times"></i>
+        </button>
+      </div>
+      <small class="mt-2 text-sm text-ink-4">Only titles from at least one of these countries, as listed on TMDb.</small>
+    </div>
+    <div class="flex flex-col">
+      <label class="ui-label">
+        Exclude Countries of Origin
+        <select class="ui-input" value="" @change="addCountry('without_origin_country', $event.target.value); $event.target.value = ''">
+          <option value="">Add a country to exclude...</option>
+          <option v-for="country in availableCountries" :key="country.iso_3166_1" :value="country.iso_3166_1">{{ country.english_name }}</option>
+        </select>
+      </label>
+      <div v-if="(localFilters.without_origin_country || []).length" class="mt-2 flex flex-wrap gap-2">
+        <button
+          v-for="code in localFilters.without_origin_country"
+          :key="code"
+          type="button"
+          class="cursor-pointer rounded-[8px] border px-3 py-2 text-sm transition border-bad bg-bad/10 text-bad"
+          :aria-label="`Remove ${countryName(code)}`"
+          @click="removeCountry('without_origin_country', code)"
+        >
+          {{ countryName(code) }} <i aria-hidden="true" class="fas fa-times"></i>
+        </button>
+      </div>
+      <small class="mt-2 text-sm text-ink-4">Skip titles from any of these countries, as listed on TMDb.</small>
+    </div>
+
     <!-- Streaming Region & Provider Exclusion -->
     <div class="flex flex-col">
       <label class="ui-label">
@@ -319,6 +365,7 @@
 <script>
 import { jobsApi } from '@/api/jobsApi';
 import BaseCheckbox from '@/components/common/BaseCheckbox.vue';
+import { normalizeCountryCodes } from '@/utils/countryFilters.js';
 
 export default {
   name: 'JobFilters',
@@ -345,6 +392,7 @@ export default {
       localFilters: { rating_source: 'tmdb', ...this.modelValue },
       genres: [],
       watchRegions: [],
+      countries: [],
       watchProviders: [],
       keywordQuery: '',
       keywordResults: [],
@@ -401,6 +449,11 @@ export default {
     };
   },
   computed: {
+    // A country can sit in only one of the two lists.
+    availableCountries() {
+      const chosen = new Set([...(this.localFilters.with_origin_country || []), ...(this.localFilters.without_origin_country || [])]);
+      return this.countries.filter(country => !chosen.has(country.iso_3166_1));
+    },
     releaseDateFrom: {
       get() {
         const key = this.mediaType === 'movie' ? 'primary_release_date_gte' : 'first_air_date_gte';
@@ -455,7 +508,8 @@ export default {
   async mounted() {
     await Promise.all([
       this.loadGenres(),
-      this.loadWatchRegions()
+      this.loadWatchRegions(),
+      this.loadCountries()
     ]);
     if (this.localFilters.watch_region) {
       await this.loadWatchProviders(this.localFilters.watch_region);
@@ -521,6 +575,32 @@ export default {
               { id: 37, name: 'Western' }
             ];
       }
+    },
+
+    async loadCountries() {
+      try {
+        const response = await jobsApi.getCountries();
+        if (response.status === 'success' && Array.isArray(response.countries)) {
+          this.countries = response.countries;
+        }
+      } catch (error) {
+        console.error('Failed to load countries:', error);
+      }
+    },
+
+    countryName(code) {
+      return this.countries.find(country => country.iso_3166_1 === code)?.english_name || code;
+    },
+
+    addCountry(key, code) {
+      if (!code) return;
+      const list = normalizeCountryCodes(this.localFilters[key]);
+      if (!list.includes(code)) list.push(code);
+      this.localFilters[key] = list;
+    },
+
+    removeCountry(key, code) {
+      this.localFilters[key] = normalizeCountryCodes(this.localFilters[key]).filter(item => item !== code);
     },
 
     async loadWatchRegions() {

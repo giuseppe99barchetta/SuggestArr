@@ -14,6 +14,7 @@ from api_service.handler.jellyfin_handler import JellyfinHandler
 from api_service.handler.plex_handler import PlexHandler
 from api_service.services.trakt.media_user_augmentor import MediaUserTraktAugmentor
 from api_service.services.simkl.media_user_augmentor import MediaUserSimklAugmentor
+from api_service.services.floppy.media_user_augmentor import MediaUserFloppyAugmentor
 from api_service.services.filter_normalization import normalize_filters
 from api_service.utils.request_scope import scan_user_ids
 from api_service.services.jellyfin.jellyfin_client import JellyfinClient
@@ -355,6 +356,8 @@ class RecommendationAutomation:
             filter_genres_include=normalized_filters.get('genres'),
             only_first_movie_in_collection=bool(job_filters.get('only_first_movie_in_collection', False)),
             filter_keywords_exclude=job_filters.get('without_keywords'),
+            filter_countries_include=job_filters.get('with_origin_country'),
+            filter_countries_exclude=job_filters.get('without_origin_country'),
         )
 
         # Determine which users to process
@@ -397,6 +400,15 @@ class RecommendationAutomation:
 
         # Job-level taste description for AI mode (favourite filmmakers, tone, what to avoid).
         # Read the handler's resolved flag: use_llm=None falls back to ENABLE_ADVANCED_ALGORITHM.
+        if self.media_handler.use_llm and job_filters.get('rotate_history') is True:
+            self.media_handler.rotate_history = True
+            # The server client must hand over a wider history than max_content for the rotation to draw from.
+            for attr in ('plex_client', 'jellyfin_client'):
+                if hasattr(self.media_handler, attr):
+                    getattr(self.media_handler, attr).rotate_history = True
+            if self.media_handler.trakt_augmentor is not None:
+                self.media_handler.trakt_augmentor.source.all_ratings = True
+            self.logger.info("AI history rotation on: watched titles are drawn from the whole history.")
         if self.media_handler.use_llm:
             from api_service.services.llm.llm_service import normalize_job_context
             llm_context = normalize_job_context(job_filters.get('llm_context'))
@@ -499,6 +511,7 @@ class RecommendationAutomation:
                 use_as_seed=simkl_use_as_seed,
                 use_as_exclusion=simkl_use_as_exclusion,
             ),
+            floppy_augmentor=MediaUserFloppyAugmentor.from_env(self.env_vars, max_content),
             max_content=max_content,
             feedback_repository=self.db_manager,
             feedback_owner_id=self.job_data.get('owner_id'),
@@ -560,6 +573,7 @@ class RecommendationAutomation:
                 use_as_seed=simkl_use_as_seed,
                 use_as_exclusion=simkl_use_as_exclusion,
             ),
+            floppy_augmentor=MediaUserFloppyAugmentor.from_env(self.env_vars, max_content),
             selected_users=selected_users,
             max_content=max_content,
             feedback_repository=self.db_manager,

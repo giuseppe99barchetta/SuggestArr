@@ -4,6 +4,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 
 from api_service.db.components.suggestion_ownership import ownership_clause, payload_user_expression
+from api_service.config.config import load_env_vars
+from api_service.utils.request_scope import visibility_mode
+from api_service.exceptions.database_exceptions import DatabaseError
 
 
 def _media_user_name_sql(ph):
@@ -134,9 +137,10 @@ class RequestQueueMixin:
                         execution_id=None) -> bool:
         """Enqueue a Seer submission for background delivery.
 
-        Idempotent: silently no-ops when an entry for (tmdb_id, media_type) already
-        exists in any status.  Items that were already successfully submitted (present
-        in the ``requests`` table) are also skipped.
+        Idempotent: silently no-ops when the title already has a row (see
+        :meth:`_title_taken_locked`: per title, or per media user under
+        ``REQUEST_VISIBILITY`` ``own``/``own_all``).  Items that were already successfully
+        submitted (present in the ``requests`` table) or blacklisted are also skipped.
 
         :param tmdb_id: TMDB media ID.
         :param media_type: 'movie' or 'tv'.
@@ -150,10 +154,8 @@ class RequestQueueMixin:
             self.logger.debug("enqueue_request: %s %s already submitted, skipping.", media_type, tmdb_id)
             return False
 
-        if self.is_suggestion_blacklisted(tmdb_id, media_type):
-            return False
         skip_reason = self._automated_submission_skip_reason(
-            job_id, owner_id, tmdb_id, media_type, user_id,
+            job_id, owner_id, tmdb_id, media_type, user_id, status,
         )
         if skip_reason:
             self.logger.info(
@@ -161,32 +163,51 @@ class RequestQueueMixin:
                 media_type, tmdb_id, skip_reason,
             )
             return False
+        user_key = '' if user_id is None else str(user_id)
+        per_user = user_key != '' and visibility_mode(load_env_vars()) != 'all'
         query = """
             INSERT OR IGNORE INTO pending_requests
-                (tmdb_id, media_type, user_id, payload, status, job_id, owner_id, execution_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (tmdb_id, media_type, user_id, payload, status, job_id, owner_id, execution_id, user_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
-        params = (str(tmdb_id), media_type, user_id, json.dumps(payload), status, job_id, owner_id, execution_id)
+        params = (str(tmdb_id), media_type, user_id, json.dumps(payload), status, job_id, owner_id, execution_id,
+                  user_key)
         ph = '?' if self.db_type == 'sqlite' else '%s'
+        capped = status == 'awaiting_approval' and job_id is not None
 
         if self.db_type in ['mysql', 'mariadb']:
             query = query.replace("INSERT OR IGNORE", "INSERT IGNORE").replace("?", "%s")
         elif self.db_type == 'postgres':
             query = (query.replace("INSERT OR IGNORE", "INSERT").replace("?", "%s").rstrip()
-                     + " ON CONFLICT (tmdb_id, media_type) DO NOTHING")
+                     + " ON CONFLICT (tmdb_id, media_type, user_key) DO NOTHING")
 
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
+                self._lock_titles(cursor, [(tmdb_id, media_type)])
+                if capped and self._pending_cap_reached_locked(cursor, job_id, user_id):
+                    conn.rollback()
+                    self.logger.info(
+                        "Skipping automated %s tmdb:%s before Seer queue: pending approval cap reached",
+                        media_type, tmdb_id,
+                    )
+                    return False
+                taken = self._title_taken_locked(cursor, tmdb_id, media_type, user_key, per_user)
+                if taken:
+                    conn.rollback()
+                    self.logger.info("enqueue_request: %s tmdb:%s skipped: %s.", media_type, tmdb_id, taken)
+                    return False
                 cursor.execute(query, params)
                 inserted = cursor.rowcount > 0
                 delivery_id = getattr(cursor, 'lastrowid', None) if inserted else None
                 if inserted and (delivery_id is None or self.db_type == 'postgres'):
                     cursor.execute(
-                        f"SELECT id FROM pending_requests WHERE tmdb_id={ph} AND media_type={ph}",
-                        (str(tmdb_id), media_type),
+                        f"SELECT id FROM pending_requests WHERE tmdb_id={ph} AND media_type={ph} AND user_key={ph}",
+                        (str(tmdb_id), media_type, user_key),
                     )
                     delivery_id = cursor.fetchone()[0]
+                if inserted and status == 'queued':
+                    self._close_title_siblings(cursor, tmdb_id, media_type, delivery_id, None)
                 replacement_for = payload.get('_replacement_for')
                 if inserted and replacement_for is not None:
                     # Claim the rejection in the same transaction as the new delivery.
@@ -227,12 +248,18 @@ class RequestQueueMixin:
             self.logger.error("Failed to enqueue %s tmdb:%s: %s", media_type, tmdb_id, e)
             return False
 
-    def _automated_submission_skip_reason(self, job_id, owner_id, tmdb_id, media_type, user_id):
+    def _automated_submission_skip_reason(self, job_id, owner_id, tmdb_id, media_type, user_id,
+                                          status='queued'):
         """Return a guardrail reason for an automated queue item, if any.
 
         Manual requests have no ``job_id`` and are deliberately unaffected.  The
         existing ``max_results`` job setting remains the per-run cap; this adds
-        an optional per-media-user cap over a configurable rolling window.
+        an optional per-media-user cap over a configurable rolling window, and an
+        optional per-media-user cap on suggestions still awaiting approval.
+
+        :param status: Status the new row would get; the approval cap only
+            applies to ``awaiting_approval`` rows.
+        :return: Human-readable skip reason, or None to enqueue.
         """
         if job_id is None:
             return None
@@ -241,8 +268,8 @@ class RequestQueueMixin:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                f"SELECT owner_id, max_requests_per_user, request_limit_window_hours "
-                f"FROM discover_jobs WHERE id={ph}",
+                f"SELECT owner_id, max_requests_per_user, request_limit_window_hours, "
+                f"max_pending_approvals_per_user FROM discover_jobs WHERE id={ph}",
                 (job_id,),
             )
             settings = cursor.fetchone()
@@ -251,9 +278,13 @@ class RequestQueueMixin:
             job_owner_id = settings[0] if settings[0] is not None else owner_id
             max_requests = int(settings[1] or 0)
             window_hours = int(settings[2] or 24)
+            max_pending = int(settings[3] or 0)
 
         if self.should_skip_feedback(job_owner_id, tmdb_id, media_type, user_id):
             return 'personal feedback marked this item as not wanted'
+        if (status == 'awaiting_approval' and max_pending > 0
+                and self.count_pending_approvals(job_id, user_id) >= max_pending):
+            return f'job limit of {max_pending} suggestion(s) awaiting approval per user reached'
         if max_requests <= 0:
             return None
 
@@ -329,7 +360,8 @@ class RequestQueueMixin:
                 params.append(owner_id)
         count_query = f"SELECT COUNT(*) FROM ({query}) suggestion_rows"
         query += (" ORDER BY CASE p.status WHEN 'awaiting_approval' THEN 0 WHEN 'queued' THEN 1 "
-                  "WHEN 'submitting' THEN 2 WHEN 'failed' THEN 3 WHEN 'rejected' THEN 4 ELSE 5 END, "
+                  "WHEN 'submitting' THEN 2 WHEN 'failed' THEN 3 WHEN 'rejected' THEN 4 "
+                  "WHEN 'already_requested' THEN 5 ELSE 6 END, "
                   f"{order_by}, p.id DESC LIMIT {ph} OFFSET {ph}")
         params.extend((per_page, (page - 1) * per_page))
         with self.get_connection() as conn:
@@ -402,7 +434,7 @@ class RequestQueueMixin:
             return backends
 
     def decide_suggestions(self, ids, owner_id, decided_by, approve, blacklist=False, profiles=None,
-                           include_unassigned=False, report=None, replace_rejected=False):
+                           include_unassigned=False, report=None, replace_rejected=False, is_admin=False):
         """
         Approve or reject suggestions that are awaiting approval.
 
@@ -429,6 +461,11 @@ class RequestQueueMixin:
                         rejected direct-delivery row of a job, so the replacement
                         cycle suggests one alternative (Seer rows are replaced from
                         Seer's own decision instead).
+            is_admin:   The decider is an admin: a blacklist then also rejects the
+                        other users' suggestions of the title still awaiting approval.
+
+        An approval queues one row per title (the lowest id) and closes the title's
+        other suggestions awaiting approval as ``already_requested``, whoever owns them.
 
         Returns:
             int: Number of rows whose status changed.
@@ -439,22 +476,40 @@ class RequestQueueMixin:
         ph = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
         marks = ','.join([ph] * len(ids))
         owner_clause, owner_params = ownership_clause(self.db_type, owner_id, include_unassigned)
-        params = [('queued' if approve else 'rejected'), decided_by, *ids, *owner_params]
         with self.get_connection() as conn:
             cursor = conn.cursor()
             select_params = [*ids, *owner_params]
+            cursor.execute(f"SELECT tmdb_id,media_type FROM pending_requests WHERE id IN ({marks})", tuple(ids))
+            self._lock_titles(cursor, cursor.fetchall())
+            # A current, locking read after the lock: only rows still awaiting now produce effects.
             cursor.execute(f"SELECT id,tmdb_id,media_type,job_id,execution_id FROM pending_requests "
-                           f"WHERE status='awaiting_approval' AND id IN ({marks}){owner_clause}",
+                           f"WHERE status='awaiting_approval' AND id IN ({marks}){owner_clause}{self._for_update()}",
                            tuple(select_params))
             eligible = cursor.fetchall()
+            if approve:
+                selected = eligible
+                eligible = self._first_undelivered_per_title(cursor, eligible)
+                # A title already being delivered closes the selected rows instead of queueing a second one.
+                for tmdb_id, media_type in {(row[1], row[2]) for row in selected} - {(row[1], row[2]) for row in eligible}:
+                    self._close_title_siblings(cursor, tmdb_id, media_type, 0, decided_by)
             if fields_by_type:
                 ignored = self._write_profiles_to_payloads(cursor, ph, marks, owner_clause,
                                                            select_params, fields_by_type)
                 if report is not None:
                     report['ignored_overrides'] = ignored
-            cursor.execute(f"UPDATE pending_requests SET status={ph},decided_by={ph},decided_at=CURRENT_TIMESTAMP "
-                           f"WHERE status='awaiting_approval' AND id IN ({marks}){owner_clause}", tuple(params))
-            changed = cursor.rowcount
+            changed = 0
+            if eligible:
+                chosen = [row[0] for row in eligible]
+                cursor.execute(f"UPDATE pending_requests SET status={ph},decided_by={ph},decided_at=CURRENT_TIMESTAMP "
+                               f"WHERE status='awaiting_approval' AND id IN ({','.join([ph] * len(chosen))})",
+                               (('queued' if approve else 'rejected'), decided_by, *chosen))
+                changed = cursor.rowcount
+            for row_id, tmdb_id, media_type, _, _ in eligible:
+                if approve:
+                    self._close_title_siblings(cursor, tmdb_id, media_type, row_id, decided_by)
+                elif blacklist and is_admin:
+                    self._close_title_siblings(cursor, tmdb_id, media_type, row_id, decided_by,
+                                               'rejected', 'Blacklisted')
             if blacklist:
                 insert = "INSERT OR IGNORE" if self.db_type == 'sqlite' else "INSERT IGNORE"
                 if self.db_type == 'postgres':
@@ -561,6 +616,141 @@ class RequestQueueMixin:
             row = cursor.fetchone()
             return row[0] if row else None
 
+    def _pending_cap_reached_locked(self, cursor, job_id, user_id) -> bool:
+        """Lock the job, then tell whether the user is at its cap on suggestions awaiting approval.
+
+        Runs in the caller's transaction, after :meth:`_lock_titles` and before its INSERT, so
+        concurrent enqueues for one job are serialised and the second one counts the first one's
+        row (#600).
+
+        :param cursor: Cursor of the enqueue transaction; every result set is fully read,
+            as MySQL's unbuffered cursor requires before the next statement.
+        :param job_id: Job the new row belongs to.
+        :param user_id: Media user id (None for rows without one).
+        :return: True when the job has a cap and the user already reached it.
+        """
+        ph = '?' if self.db_type == 'sqlite' else '%s'
+        lock = '' if self.db_type == 'sqlite' else ' FOR UPDATE'  # SQLite: _lock_titles began IMMEDIATE
+        cursor.execute(f"SELECT max_pending_approvals_per_user FROM discover_jobs WHERE id={ph}{lock}",
+                       (job_id,))
+        rows = cursor.fetchall()
+        limit = int(rows[0][0] or 0) if rows else 0
+        return limit > 0 and self.count_pending_approvals(job_id, user_id, cursor) >= limit
+
+    def _lock_titles(self, cursor, titles):
+        """Serialise every change to the suggestions of these titles until the transaction ends.
+
+        Enqueues check the title's other rows and then insert; approvals close the other rows.
+        Without a lock two of them could each miss the other's uncommitted row (#601).
+
+        :param cursor: Cursor of a transaction that has not written yet.
+        :param titles: ``(tmdb_id, media_type)`` pairs; ignored on SQLite, which locks the whole
+            database for writing (``BEGIN IMMEDIATE``).
+        :raises DatabaseError: When MySQL could not take a lock in time.
+        """
+        if self.db_type == 'sqlite':
+            # An open transaction already wrote (sqlite3 only opens one before DML), so holds the lock.
+            if not cursor.connection.in_transaction:
+                cursor.execute("BEGIN IMMEDIATE")
+            return
+        # Sorted, so two transactions over the same titles cannot deadlock.
+        for tmdb_id, media_type in sorted({(str(t), m) for t, m in titles}):
+            name = f"suggestarr:{media_type}:{tmdb_id}"[:64]
+            if self.db_type == 'postgres':
+                cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (name,))
+                cursor.fetchall()
+            else:
+                # Session lock, released when the connection closes (get_connection never reuses one).
+                cursor.execute("SELECT GET_LOCK(%s, 30)", (name,))
+                if cursor.fetchall()[0][0] != 1:
+                    raise DatabaseError(f"Timed out locking suggestions of {media_type} {tmdb_id}",
+                                        db_type=self.db_type)
+        if self.db_type != 'postgres':
+            # Nothing is written yet and GET_LOCK outlives a commit: drop the REPEATABLE READ snapshot
+            # an earlier read took, or reads under the lock miss (or, on MariaDB, reject) newer rows.
+            cursor.execute("COMMIT")
+
+    def _title_taken_locked(self, cursor, tmdb_id, media_type, user_key, per_user):
+        """Tell why a new suggestion of this title must not be queued, under :meth:`_lock_titles`.
+
+        :param user_key: ``COALESCE(user_id, '')`` of the new row.
+        :param per_user: Each media user gets their own suggestion (``REQUEST_VISIBILITY``
+            ``own``/``own_all``): only a row of the same user, or a title already being
+            delivered, blocks it.  Otherwise any row of the title does, as before #601.
+        :return: Reason, or None to insert.
+        """
+        ph = '?' if self.db_type == 'sqlite' else '%s'
+        cursor.execute(f"SELECT 1 FROM suggestion_blacklist WHERE tmdb_id={ph} AND media_type={ph}",
+                       (str(tmdb_id), media_type))
+        if cursor.fetchall():
+            return 'blacklisted'
+        query = f"SELECT status FROM pending_requests WHERE tmdb_id={ph} AND media_type={ph}"
+        params = (str(tmdb_id), media_type)
+        if per_user:
+            query += (f" AND (user_key={ph} OR status IN ('queued','submitting','submitted','failed'))")
+            params += (user_key,)
+        cursor.execute(query, params)
+        return 'already in the pending queue' if cursor.fetchall() else None
+
+    def _for_update(self):
+        """Locking-read suffix: on MySQL also a current read, never the REPEATABLE READ snapshot."""
+        return '' if self.db_type == 'sqlite' else ' FOR UPDATE'
+
+    def _first_undelivered_per_title(self, cursor, rows):
+        """Keep the lowest-id row of each title that has no delivery yet, under :meth:`_lock_titles`.
+
+        :param rows: Tuples starting with ``(id, tmdb_id, media_type)``.
+        :return: At most one row per title; titles with a row queued, submitting, submitted or
+            failed are left out, so a title is never delivered twice.
+        """
+        ph = '?' if self.db_type == 'sqlite' else '%s'
+        kept = {}
+        for row in sorted(rows, key=lambda row: row[0]):
+            kept.setdefault((row[1], row[2]), row)
+        result = []
+        for (tmdb_id, media_type), row in kept.items():
+            cursor.execute(f"SELECT id FROM pending_requests WHERE tmdb_id={ph} AND media_type={ph} "
+                           f"AND status IN ('queued','submitting','submitted','failed'){self._for_update()}",
+                           (str(tmdb_id), media_type))
+            if not cursor.fetchall():
+                result.append(row)
+        return result
+
+    def _close_title_siblings(self, cursor, tmdb_id, media_type, keep_id, decided_by,
+                              status='already_requested', reason='Requested for another user'):
+        """Close the other suggestions of a title still awaiting approval, in the caller's transaction.
+
+        :param keep_id: Row that stays as it is.
+        :param decided_by: User who decided, or None for an automatic delivery.
+        :param status: ``already_requested`` once the title is requested, ``rejected`` on a blacklist.
+        :param reason: Stored in ``last_error``.
+        :return: Number of rows closed.
+        """
+        ph = '?' if self.db_type == 'sqlite' else '%s'
+        cursor.execute(f"UPDATE pending_requests SET status={ph},decided_at=CURRENT_TIMESTAMP,decided_by={ph},"
+                       f"last_error={ph} WHERE tmdb_id={ph} AND media_type={ph} AND status='awaiting_approval' "
+                       f"AND id<>{ph}", (status, decided_by, reason, str(tmdb_id), media_type, keep_id))
+        return cursor.rowcount
+
+    def count_pending_approvals(self, job_id, user_id, cursor=None) -> int:
+        """Count one media user's suggestions still awaiting approval in a job.
+
+        :param job_id: Job whose rows are counted; other jobs never count.
+        :param user_id: Media user id; None counts the rows without a media user.
+        :param cursor: Cursor of an open transaction to count in; a new connection otherwise.
+        :return: Number of ``awaiting_approval`` rows.
+        """
+        ph = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
+        if cursor is None:
+            with self.get_connection() as conn:
+                return self.count_pending_approvals(job_id, user_id, conn.cursor())
+        cursor.execute(
+            f"SELECT COUNT(*) FROM pending_requests WHERE status='awaiting_approval' "
+            f"AND job_id={ph} AND COALESCE(user_id, '')={ph}",
+            (job_id, '' if user_id is None else str(user_id)),
+        )
+        return cursor.fetchall()[0][0]
+
     def has_pending_approvals(self, job_id) -> bool:
         ph = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
         with self.get_connection() as conn:
@@ -624,9 +814,18 @@ class RequestQueueMixin:
         params = [*ids, *owner_params]
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(f"SELECT tmdb_id,media_type FROM pending_requests WHERE status='rejected' "
-                           f"AND id IN ({marks}){owner_clause}", tuple(params))
-            eligible = cursor.fetchall()
+            cursor.execute(f"SELECT tmdb_id,media_type FROM pending_requests WHERE id IN ({marks})", tuple(ids))
+            self._lock_titles(cursor, cursor.fetchall())
+            cursor.execute(f"SELECT id,tmdb_id,media_type FROM pending_requests WHERE status='rejected' "
+                           f"AND id IN ({marks}){owner_clause}{self._for_update()}", tuple(params))
+            # At most one delivery per title: a title already queued, sent or failed stays rejected here.
+            eligible = self._first_undelivered_per_title(cursor, cursor.fetchall())
+            if not eligible:
+                conn.commit()
+                return 0
+            ids = [row[0] for row in eligible]
+            marks = ','.join([ph] * len(ids))
+            params = [*ids, *owner_params]
             # The title itself is requested again, so its alternative must not be delivered too.
             # Pending replacements are closed first (a concurrent generation can no longer claim
             # them); an alternative already queued is cancelled while it has not been sent. One
@@ -652,15 +851,18 @@ class RequestQueueMixin:
                                f"WHERE replacement_delivery_id IN (SELECT id FROM pending_requests WHERE "
                                f"status='rejected' AND id IN ({alt_marks}))", tuple(alternatives))
             if remove_blacklist:
-                for tmdb_id, media_type in eligible:
+                for _, tmdb_id, media_type in eligible:
                     cursor.execute(f"DELETE FROM suggestion_blacklist WHERE tmdb_id={ph} AND media_type={ph}",
                                    (tmdb_id, media_type))
             cursor.execute(f"UPDATE pending_requests SET status='queued',retry_count=0,last_error=NULL,"
                            f"next_attempt_at=NULL,unavailable_since=NULL "
                            f"WHERE status='rejected' AND id IN ({marks}){owner_clause}",
                            tuple(params))
+            changed = cursor.rowcount
+            for row_id, tmdb_id, media_type in eligible:
+                self._close_title_siblings(cursor, tmdb_id, media_type, row_id, None)
             conn.commit()
-            return cursor.rowcount
+            return changed
 
     def get_job_watch_stats(self):
         """Count delivered titles per job and how many of them were watched afterwards.

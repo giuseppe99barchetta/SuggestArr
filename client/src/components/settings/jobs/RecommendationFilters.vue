@@ -26,6 +26,12 @@
         class="ui-input h-auto resize-y py-2.5 text-[0.8125rem] leading-relaxed"
         placeholder="Directors I love: David Lynch, Roy Andersson, Yorgos Lanthimos&#10;Tone: deadpan, absurd, dream logic&#10;Avoid: franchise films, feel-good crowd-pleasers"
       ></textarea>
+      <div class="mt-1.5 flex items-center gap-1.5">
+        <BaseCheckbox v-model="localFilters.rotate_history">
+          <span class="font-medium text-ink">Rotate watch history</span>
+        </BaseCheckbox>
+        <InfoTip text="Each run sends the AI a different set of watched titles, drawn from the whole history and favouring the ones you rated highest. Off: always the top-rated titles." />
+      </div>
     </div>
 
     <div class="grid gap-x-6 gap-y-1 sm:grid-cols-2">
@@ -75,6 +81,7 @@ const LLM_CONTEXT_MAX = 2000;
 const DEFAULTS = {
   use_llm: false,
   llm_context: '',
+  rotate_history: true,
   max_similar_movie: 5,
   max_similar_tv: 2,
   max_content: 10,

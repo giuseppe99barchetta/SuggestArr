@@ -53,12 +53,19 @@
         </template>
         <template v-if="!bulkMode && ['awaiting_approval', 'failed', 'rejected', 'blacklisted'].includes(item.status)" #actions>
           <template v-if="seenMenuId === item.id">
-            <button v-for="option in seenOptions" :key="option.value" type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" :aria-label="option.label" :title="option.label" @click.stop="markSeen(item, option)"><i aria-hidden="true" :class="option.icon"></i></button>
-            <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border-0 bg-transparent text-ink-4 hover:text-ink" aria-label="Cancel" title="Cancel" @click.stop="seenMenuId = null"><i aria-hidden="true" class="fas fa-undo"></i></button>
+            <template v-if="seenRatingMode">
+              <button type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" aria-label="Seen it (rate on Trakt)" title="Seen it (rate on Trakt)" @click.stop="openSeenRating(item)"><i aria-hidden="true" class="fas fa-star"></i></button>
+              <button type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" aria-label="Watching on another platform" title="Watching on another platform (don't download)" @click.stop="markWatchingElsewhere(item)"><i aria-hidden="true" :class="watchingElsewhereOption.icon"></i></button>
+            </template>
+            <template v-else>
+              <button v-for="option in seenOptions" :key="option.value" type="button" class="h-9 min-w-0 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" :aria-label="option.label" :title="option.label" @click.stop="markSeen(item, option)"><i aria-hidden="true" :class="option.icon"></i></button>
+              <button type="button" class="h-9 min-w-0 flex-1 cursor-pointer rounded-[8px] border border-edge-strong bg-panel-2 text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" aria-label="Watching on another platform" title="Watching on another platform (don't download)" @click.stop="markWatchingElsewhere(item)"><i aria-hidden="true" :class="watchingElsewhereOption.icon"></i></button>
+            </template>
+            <button type="button" class="h-9 w-8 shrink-0 cursor-pointer rounded-[8px] border-0 bg-transparent text-ink-4 hover:text-ink" aria-label="Cancel" title="Cancel" @click.stop="seenMenuId = null"><i aria-hidden="true" class="fas fa-undo"></i></button>
           </template>
           <template v-else-if="item.status === 'awaiting_approval'">
             <button type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border-0 bg-brand text-[0.8125rem] font-bold text-white disabled:opacity-50" :disabled="actionLoading" aria-label="Approve request" @click.stop="decideOne('approve', item.id)">Approve</button>
-            <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" aria-label="Already seen it" title="Already seen it" @click.stop="openSeen(item)"><i aria-hidden="true" class="fas fa-eye"></i></button>
+            <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-ink disabled:opacity-50" :disabled="actionLoading" aria-label="Seen it or watching elsewhere" title="Seen it or watching elsewhere" @click.stop="openSeen(item)"><i aria-hidden="true" class="fas fa-eye"></i></button>
             <button type="button" class="h-9 w-9 cursor-pointer rounded-[8px] border border-edge-strong bg-transparent text-ink-2 hover:text-bad disabled:opacity-50" :disabled="actionLoading" aria-label="Reject request" title="Reject" @click.stop="confirmSingle('reject', item.id)"><i aria-hidden="true" class="fas fa-times"></i></button>
           </template>
           <button v-else-if="item.status === 'failed'" type="button" class="h-9 flex-1 cursor-pointer rounded-[8px] border-0 bg-brand-soft text-[0.8125rem] font-bold text-brand-ink disabled:opacity-50" :disabled="actionLoading" @click.stop="decideOne('retry', item.id)"><i aria-hidden="true" class="fas fa-redo mr-1"></i>Retry</button>
@@ -69,6 +76,7 @@
           <span v-if="item.rationale" class="line-clamp-2 italic leading-snug text-ink-3" :title="item.rationale">“{{ item.rationale }}”</span>
           <span v-if="item.name" class="line-clamp-2 leading-snug text-ink-3">From {{ item.name }}</span>
           <span v-if="item.user_name" class="truncate text-ink-4" :title="`For ${item.user_name}`">For {{ item.user_name }}</span>
+          <StreamingProviderBadges :providers="providersFor(item)" :configured-ids="configuredProviderIds" :region="watchProviderRegion" />
           <small v-if="item.status === 'failed'" class="text-bad">{{ item.last_error || `Failed after ${item.retry_count} attempts` }}</small>
         </div>
       </MediaCard>
@@ -92,6 +100,7 @@
             </li>
           </ul>
           <p class="m-0 rounded-ctl bg-panel-2 p-3 text-sm leading-relaxed text-ink-3"><i aria-hidden="true" class="fas fa-info-circle mr-1.5 text-brand-ink"></i>Rejected items are archived, not blacklisted. Filter requests by <strong>Rejected</strong> to find and request them again.</p>
+          <BaseCheckbox v-if="confirmation.single" v-model="confirmation.dontAsk" :disabled="actionLoading" label="Don't ask again" description="Rejecting a single request will happen right away. You can turn this confirmation back on in My profile." />
         </template>
         <ApprovalProfileChoice v-if="confirmation.action === 'approve'" ref="profileChoice" :servers="serversForItems(servers, confirmation.items)" :media-types="confirmationMediaTypes" />
         <div class="mt-2 flex justify-end gap-2">
@@ -108,20 +117,23 @@ import axios from 'axios';
 import AppDialog from '@/components/ui/AppDialog.vue';
 import MediaCard from '@/components/ui/MediaCard.vue';
 import MediaGridSkeleton from '@/components/ui/MediaGridSkeleton.vue';
+import StreamingProviderBadges from '@/components/ui/StreamingProviderBadges.vue';
 import ApprovalProfileChoice from '@/components/ApprovalProfileChoice.vue';
+import { loadWatchProvidersBatch } from '@/api/tmdbApi.js';
 import { approvalNeedsDialog, loadSeerServers, mediaTypesOf, serversForItems } from '@/utils/requestProfiles.js';
 import { approvalNotice, deliveryLabel } from '@/utils/deliveryTarget.js';
-import { SEEN_OPTIONS, loadSeenRatingMode, ratedSeenOption, saveSeenFeedback } from '@/utils/suggestionFeedback.js';
+import { SEEN_OPTIONS, WATCHING_ELSEWHERE_OPTION, loadSeenRatingMode, ratedSeenOption, saveSeenFeedback, saveWatchingElsewhereFeedback } from '@/utils/suggestionFeedback.js';
 import SeenRatingDialog from '@/components/SeenRatingDialog.vue';
+import BaseCheckbox from '@/components/common/BaseCheckbox.vue';
 import { notifyRequestsChanged } from '@/utils/requestEvents.js';
-import { chunkIds } from '@/utils/requestApproval.js';
+import { chunkIds, confirmsReject, setConfirmsReject } from '@/utils/requestApproval.js';
 import { keyDecision, swipeDecision, touchPoint } from '@/utils/quickDecision.js';
 export default {
-  name: 'RequestWorkflowPanel', components: { AppDialog, MediaCard, MediaGridSkeleton, ApprovalProfileChoice, SeenRatingDialog },
+  name: 'RequestWorkflowPanel', components: { AppDialog, MediaCard, MediaGridSkeleton, StreamingProviderBadges, ApprovalProfileChoice, SeenRatingDialog, BaseCheckbox },
   emits: ['open', 'update:total'],
   props: { statusFilter: { type: String, default: 'all' }, searchQuery: { type: String, default: '' }, mediaType: { type: String, default: 'all' }, requestedFor: { type: String, default: 'all' }, sortBy: { type: String, default: 'date-desc' }, showHeader: { type: Boolean, default: true }, showEmpty: { type: Boolean, default: true }, bulkMode: { type: Boolean, default: false } },
-  data() { return { items: [], selected: [], actionLoading: false, loadingAll: false, loadSeq: 0, swipeStart: null, seenMenuId: null, seenOptions: SEEN_OPTIONS, seenRatingMode: false, seenRatingItem: null, jobs: [], jobId: null, loading: false, running: false, pausedMessage: '', pausedJobId: null, search: '', status: this.statusFilter, page: 1, pages: 1, total: 0, confirmation: null, searchTimer: null, observer: null, servers: null,
-    statuses: [{ value: 'awaiting_approval', label: 'Awaiting approval' }, { value: 'queued', label: 'Queued' }, { value: 'submitted', label: 'Submitted' }, { value: 'rejected', label: 'Rejected' }, { value: 'failed', label: 'Failed' }, { value: 'blacklisted', label: 'Blacklisted' }] }; },
+  data() { return { items: [], selected: [], actionLoading: false, loadingAll: false, loadSeq: 0, swipeStart: null, seenMenuId: null, seenOptions: SEEN_OPTIONS, watchingElsewhereOption: WATCHING_ELSEWHERE_OPTION, seenRatingMode: false, seenRatingItem: null, jobs: [], jobId: null, loading: false, running: false, pausedMessage: '', pausedJobId: null, search: '', status: this.statusFilter, page: 1, pages: 1, total: 0, confirmation: null, searchTimer: null, observer: null, servers: null, watchProvidersByKey: {}, watchProviderRegion: '', configuredProviderIds: [],
+    statuses: [{ value: 'awaiting_approval', label: 'Awaiting approval' }, { value: 'queued', label: 'Queued' }, { value: 'submitted', label: 'Submitted' }, { value: 'rejected', label: 'Rejected' }, { value: 'failed', label: 'Failed' }, { value: 'already_requested', label: 'Already requested' }, { value: 'blacklisted', label: 'Blacklisted' }] }; },
   computed: {
     selectedItems() { return this.items.filter(item => this.selected.includes(item.id)); },
     canApprove() { return this.selectedItems.length > 0 && this.selectedItems.every(item => item.status === 'awaiting_approval'); },
@@ -153,8 +165,22 @@ export default {
         Object.assign(this, { total: data.total, page: data.page, pages: data.pages });
         this.$emit('update:total', data.total);
         if (page === 1) this.selected = [];
+        this.refreshWatchProviders(this.items, seq);
         this.$nextTick(this.observeLoadMore);
       } finally { if (seq === this.loadSeq) this.loading = false; }
+    },
+    providersFor(item) {
+      if (!item?.media_type || !item?.tmdb_id) return [];
+      return this.watchProvidersByKey[`${item.media_type}:${item.tmdb_id}`] || [];
+    },
+    async refreshWatchProviders(items, seq) {
+      const tmdbItems = (items || []).filter(item => item?.media_type && item?.tmdb_id);
+      if (!tmdbItems.length) return;
+      const { region, configuredProviderIds, providersByKey } = await loadWatchProvidersBatch(tmdbItems, axios);
+      if (seq !== this.loadSeq) return;
+      this.watchProviderRegion = region || '';
+      this.configuredProviderIds = configuredProviderIds;
+      this.watchProvidersByKey = { ...this.watchProvidersByKey, ...providersByKey };
     },
     filterParams() { return { search: this.search, media_type: this.mediaType, user_id: this.requestedFor === 'all' ? undefined : this.requestedFor, sort_by: this.sortBy }; },
     // "Approve all" / "Reject all" act on one server snapshot of every matching suggestion,
@@ -187,7 +213,7 @@ export default {
     },
     reloadSoon() { clearTimeout(this.searchTimer); this.searchTimer = setTimeout(() => this.load(1), 250); },
     statusTone(status) { return { awaiting_approval: 'caution', queued: 'notice', submitting: 'notice', failed: 'bad', blacklisted: 'bad' }[status] || 'neutral'; },
-    statusLabel(status) { return { awaiting_approval: 'Needs approval', queued: 'Queued', submitting: 'Sending', rejected: 'Rejected', failed: 'Failed', blacklisted: 'Blacklisted' }[status] || status; },
+    statusLabel(status) { return { awaiting_approval: 'Needs approval', queued: 'Queued', submitting: 'Sending', rejected: 'Rejected', failed: 'Failed', already_requested: 'Already requested', blacklisted: 'Blacklisted' }[status] || status; },
     formatRating(value) { if (value === null || value === undefined || value === '') return 'N/A'; const rating = Number(value); return Number.isFinite(rating) ? rating.toFixed(1) : 'N/A'; },
     openItem(item) {
       if (!this.bulkMode) {
@@ -213,9 +239,27 @@ export default {
       await this.decideOne('reject', item.id);
       return true;
     },
+    // Record that the user plans to watch this title on another platform, then clear it
+    // from the pending queue without sending it to Seer/Radarr/Sonarr.
+    async markWatchingElsewhere(item) {
+      this.actionLoading = true;
+      try {
+        await saveWatchingElsewhereFeedback(axios, item.id, item);
+      } catch (error) {
+        this.$toast.open({ message: error.response?.data?.message || 'Could not save feedback', type: 'error' });
+        this.actionLoading = false;
+        return false;
+      } finally { this.seenMenuId = null; }
+      this.actionLoading = false;
+      await this.decideOne('reject', item.id);
+      return true;
+    },
     openSeen(item) {
-      if (this.seenRatingMode) this.seenRatingItem = item;
-      else this.seenMenuId = item.id;
+      this.seenMenuId = item.id;
+    },
+    openSeenRating(item) {
+      this.seenMenuId = null;
+      this.seenRatingItem = item;
     },
     // The star picker's answer: the exact rating goes to Trakt, SuggestArr keeps the
     // matching liked / disliked / seen verdict.
@@ -267,15 +311,17 @@ export default {
       else this.openSeen(item);
     },
     confirmSingle(action, id) {
+      if (action === 'reject' && !confirmsReject()) { this.decideOne('reject', id); return; }
       const item = this.items.find(request => request.id === id);
       this.confirmation = action === 'approve'
         ? { action, ids: [id], items: [item], title: `Send to ${deliveryLabel([item])}`, message: `Send ${item?.title || 'this item'} to ${deliveryLabel([item])}?`, icon: 'fas fa-paper-plane', confirmLabel: 'Send' }
-        : { action, ids: [id], items: [item], title: 'Reject request', message: 'This item will be removed from the approval queue.', icon: 'fas fa-archive', confirmLabel: 'Reject request' };
+        : { action, ids: [id], items: [item], title: 'Reject request', message: 'This item will be removed from the approval queue.', icon: 'fas fa-archive', confirmLabel: 'Reject request', single: true, dontAsk: false };
     },
     confirmRequestAgain(item) { this.confirmation = { action: 'request-again', ids: [item.id], items: [item], removeBlacklist: item.status === 'blacklisted', title: 'Request again', message: item.status === 'blacklisted' ? `Remove this item from the blacklist and send it to ${deliveryLabel([item])}?` : `Send this rejected item to ${deliveryLabel([item])}?`, icon: 'fas fa-paper-plane', confirmLabel: 'Request again' }; },
     async decide() {
       // Read once: the dialog may be gone by the time the last chunk returns.
-      const { action, ids, removeBlacklist } = this.confirmation;
+      const { action, ids, removeBlacklist, dontAsk } = this.confirmation;
+      if (dontAsk) setConfirmsReject(false);
       const decided = [...(this.confirmation.items || [])];
       const profile = action === 'approve' ? this.$refs.profileChoice?.payload() : null;
       this.actionLoading = true;
