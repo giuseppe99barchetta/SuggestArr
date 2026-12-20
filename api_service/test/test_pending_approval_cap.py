@@ -167,9 +167,10 @@ def test_concurrent_enqueues_never_exceed_the_cap(db):
     barrier = threading.Barrier(2, timeout=5)
     count = db.count_pending_approvals
 
-    def count_then_wait(*args):
-        result = count(*args)
-        barrier.wait()
+    def count_then_wait(job_id, user_id, cursor=None):
+        result = count(job_id, user_id, cursor)
+        if cursor is None:  # only the early, unlocked check races
+            barrier.wait()
         return result
 
     results = []
@@ -185,22 +186,63 @@ def test_concurrent_enqueues_never_exceed_the_cap(db):
     assert count(job, "u") == 1
 
 
-def test_postgres_and_mysql_lock_the_job_row_before_the_guarded_insert():
+class StrictCursor:
+    """Mimics mysql.connector's unbuffered cursor: a result set must be read before the next query."""
+
+    def __init__(self, results):
+        self.results = list(results)
+        self.statements = []
+        self.unread = False
+        self.rowcount = 0
+        self.lastrowid = 1
+
+    def execute(self, query, params=()):
+        assert not self.unread, "Unread result found"
+        self.statements.append((" ".join(query.split()), params))
+        if query.lstrip().upper().startswith("SELECT"):
+            self.rows, self.unread = self.results.pop(0), True
+        else:
+            self.rowcount = 1
+
+    def fetchall(self):
+        self.unread = False
+        return self.rows
+
+    def fetchone(self):  # only safe where one row is expected, as for the id re-read
+        self.unread = False
+        return self.rows[0]
+
+
+def _server_queue(db_type, cursor):
     from api_service.db.components.request_queue_mixin import RequestQueueMixin
 
-    for db_type in ("postgres", "mysql"):
-        cursor = MagicMock(rowcount=0)
-        conn = MagicMock()
-        conn.cursor.return_value = cursor
-        conn.__enter__.return_value = conn
-        queue = RequestQueueMixin.__new__(RequestQueueMixin)
-        queue.db_type, queue.logger = db_type, MagicMock()
-        queue.get_connection = lambda: conn
-        queue.check_request_exists = queue.is_suggestion_blacklisted = lambda *a: False
-        queue._automated_submission_skip_reason = lambda *a: None
+    conn = MagicMock()
+    conn.cursor.return_value = cursor
+    queue = RequestQueueMixin.__new__(RequestQueueMixin)
+    queue.db_type, queue.logger = db_type, MagicMock()
+    queue.get_connection = MagicMock()
+    queue.get_connection.return_value.__enter__.return_value = conn
+    queue.check_request_exists = queue.is_suggestion_blacklisted = lambda *a: False
+    queue._automated_submission_skip_reason = lambda *a: None
+    queue.enqueue_webhook_event = MagicMock()
+    return queue, conn
 
-        queue.enqueue_request("1", "movie", "u", {}, status="awaiting_approval", job_id=4)
 
-        statements = [call.args[0] for call in cursor.execute.call_args_list]
-        assert "FOR UPDATE" in statements[0] and cursor.execute.call_args_list[0].args[1] == (4,)
-        assert "max_pending_approvals_per_user" in statements[1] and "?" not in statements[1]
+@pytest.mark.parametrize("db_type", ["postgres", "mysql"])
+@pytest.mark.parametrize(("cap", "pending", "inserted"), [(0, 5, True), (1, 0, True), (1, 1, False)])
+def test_server_databases_lock_count_then_insert_in_one_transaction(db_type, cap, pending, inserted):
+    results = [[(cap,)], [(pending,)]] if cap else [[(cap,)]]
+    cursor = StrictCursor(results + [[(9,)]])  # last one: Postgres re-reads the new id
+    queue, conn = _server_queue(db_type, cursor)
+
+    assert queue.enqueue_request("1", "movie", "u", {}, status="awaiting_approval", job_id=4) is inserted
+
+    sql = [statement for statement, _ in cursor.statements]
+    assert sql[0] == "SELECT max_pending_approvals_per_user FROM discover_jobs WHERE id=%s FOR UPDATE"
+    assert cursor.statements[0][1] == (4,)
+    if cap:
+        assert sql[1].startswith("SELECT COUNT(*) FROM pending_requests")
+    inserts = [statement for statement in sql if statement.startswith("INSERT")]
+    assert len(inserts) == (1 if inserted else 0)
+    assert all("VALUES" in statement and "SELECT" not in statement for statement in inserts)
+    assert (conn.commit.called, conn.rollback.called) == (inserted, not inserted)

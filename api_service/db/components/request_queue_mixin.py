@@ -169,19 +169,6 @@ class RequestQueueMixin:
         params = (str(tmdb_id), media_type, user_id, json.dumps(payload), status, job_id, owner_id, execution_id)
         ph = '?' if self.db_type == 'sqlite' else '%s'
         capped = status == 'awaiting_approval' and job_id is not None
-        if capped:
-            # Count and insert in one statement, so concurrent runs cannot both pass the job's
-            # per-user cap on suggestions awaiting approval (#600).
-            query = """
-                INSERT OR IGNORE INTO pending_requests
-                    (tmdb_id, media_type, user_id, payload, status, job_id, owner_id, execution_id)
-                SELECT ?, ?, ?, ?, ?, ?, ?, ?
-                FROM (SELECT 1 AS one) AS gate LEFT JOIN discover_jobs j ON j.id = ?
-                WHERE COALESCE(j.max_pending_approvals_per_user, 0) <= 0
-                   OR (SELECT COUNT(*) FROM pending_requests p WHERE p.status = 'awaiting_approval'
-                       AND p.job_id = ? AND COALESCE(p.user_id, '') = ?) < j.max_pending_approvals_per_user
-            """
-            params += (job_id, job_id, '' if user_id is None else str(user_id))
 
         if self.db_type in ['mysql', 'mariadb']:
             query = query.replace("INSERT OR IGNORE", "INSERT IGNORE").replace("?", "%s")
@@ -192,10 +179,13 @@ class RequestQueueMixin:
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
-                if capped and self.db_type != 'sqlite':
-                    # SQLite takes its write lock before the INSERT reads; elsewhere a second
-                    # transaction waits here and then counts the first one's committed row.
-                    cursor.execute(f"SELECT id FROM discover_jobs WHERE id={ph} FOR UPDATE", (job_id,))
+                if capped and self._pending_cap_reached_locked(cursor, job_id, user_id):
+                    conn.rollback()
+                    self.logger.info(
+                        "Skipping automated %s tmdb:%s before Seer queue: pending approval cap reached",
+                        media_type, tmdb_id,
+                    )
+                    return False
                 cursor.execute(query, params)
                 inserted = cursor.rowcount > 0
                 delivery_id = getattr(cursor, 'lastrowid', None) if inserted else None
@@ -589,22 +579,48 @@ class RequestQueueMixin:
             row = cursor.fetchone()
             return row[0] if row else None
 
-    def count_pending_approvals(self, job_id, user_id) -> int:
+    def _pending_cap_reached_locked(self, cursor, job_id, user_id) -> bool:
+        """Lock the job, then tell whether the user is at its cap on suggestions awaiting approval.
+
+        Runs in the caller's transaction, before its INSERT, so concurrent enqueues for one
+        job are serialised and the second one counts the first one's row (#600).
+
+        :param cursor: Cursor of the enqueue transaction; every result set is fully read,
+            as MySQL's unbuffered cursor requires before the next statement.
+        :param job_id: Job the new row belongs to.
+        :param user_id: Media user id (None for rows without one).
+        :return: True when the job has a cap and the user already reached it.
+        """
+        ph = '?' if self.db_type == 'sqlite' else '%s'
+        if self.db_type == 'sqlite':
+            cursor.execute("BEGIN IMMEDIATE")
+            lock = ''
+        else:
+            lock = ' FOR UPDATE'
+        cursor.execute(f"SELECT max_pending_approvals_per_user FROM discover_jobs WHERE id={ph}{lock}",
+                       (job_id,))
+        rows = cursor.fetchall()
+        limit = int(rows[0][0] or 0) if rows else 0
+        return limit > 0 and self.count_pending_approvals(job_id, user_id, cursor) >= limit
+
+    def count_pending_approvals(self, job_id, user_id, cursor=None) -> int:
         """Count one media user's suggestions still awaiting approval in a job.
 
         :param job_id: Job whose rows are counted; other jobs never count.
         :param user_id: Media user id; None counts the rows without a media user.
+        :param cursor: Cursor of an open transaction to count in; a new connection otherwise.
         :return: Number of ``awaiting_approval`` rows.
         """
         ph = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
-        with self.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                f"SELECT COUNT(*) FROM pending_requests WHERE status='awaiting_approval' "
-                f"AND job_id={ph} AND COALESCE(user_id, '')={ph}",
-                (job_id, '' if user_id is None else str(user_id)),
-            )
-            return cursor.fetchone()[0]
+        if cursor is None:
+            with self.get_connection() as conn:
+                return self.count_pending_approvals(job_id, user_id, conn.cursor())
+        cursor.execute(
+            f"SELECT COUNT(*) FROM pending_requests WHERE status='awaiting_approval' "
+            f"AND job_id={ph} AND COALESCE(user_id, '')={ph}",
+            (job_id, '' if user_id is None else str(user_id)),
+        )
+        return cursor.fetchall()[0][0]
 
     def has_pending_approvals(self, job_id) -> bool:
         ph = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
