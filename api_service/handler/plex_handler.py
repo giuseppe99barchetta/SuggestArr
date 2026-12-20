@@ -207,7 +207,7 @@ class PlexHandler(BaseMediaHandler):
 
     async def _process_merged_seeds(self, seeds, user_id=None):
         """Process merged seeds: dispatch to LLM or non-LLM path."""
-        if not seeds:
+        if not seeds or self._user_at_pending_cap(user_id):
             return
 
         if self.use_llm:

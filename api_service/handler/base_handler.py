@@ -7,7 +7,8 @@ import re
 from abc import ABC, abstractmethod
 from api_service.services.llm.llm_service import MAX_HISTORY_ITEMS, is_llm_configured, get_recommendations_from_history
 from api_service.config.config import load_env_vars
-from api_service.config.config import load_env_vars
+from api_service.db.database_manager import DatabaseManager
+from api_service.services.seer.seer_client import requires_request_approval
 from api_service.services.library_content import load_library_content, merge_content_sets
 from api_service.utils.asyncio_loop import gather_cancelling
 
@@ -148,6 +149,31 @@ class BaseMediaHandler(ABC):
                     self.use_llm = False
             else:
                 self.use_llm = False
+
+    def _user_at_pending_cap(self, user_id):
+        """Tell whether a media user already has the job's maximum of suggestions awaiting approval.
+
+        Lets a handler skip the user before spending TMDb or LLM calls; the
+        authoritative check still runs at enqueue time.
+
+        :param user_id: Media user id (None for rows without a media user).
+        :return: True when the job caps pending approvals and the user is at the cap.
+        """
+        # shortcut: only the Jellyfin/Emby and Plex handlers check this early; discover, list
+        # import and Trakt jobs stop at enqueue, after their API calls. Add calls there if it matters.
+        context = getattr(self.seer_client, 'queue_context', None)
+        if not isinstance(context, dict) or context.get('job_id') is None:
+            return False
+        limit = int(context.get('max_pending_approvals_per_user') or 0)
+        if limit <= 0 or not requires_request_approval(
+            context.get('delivery_mode', 'inherit'), load_env_vars().get('REQUIRE_REQUEST_APPROVAL', False)
+        ):
+            return False
+        if DatabaseManager().count_pending_approvals(context['job_id'], user_id) < limit:
+            return False
+        self.logger.info("Skipping user %s: %d suggestion(s) already awaiting approval in this job.",
+                         user_id, limit)
+        return True
 
     def _has_request_capacity(self):
         """Return whether this run can still request more media."""

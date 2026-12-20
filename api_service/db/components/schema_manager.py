@@ -140,6 +140,7 @@ class SchemaManager:
                     approval_pause_mode TEXT NOT NULL DEFAULT 'inherit',
                     max_requests_per_user INTEGER NOT NULL DEFAULT 0,
                     request_limit_window_hours INTEGER NOT NULL DEFAULT 24,
+                    max_pending_approvals_per_user INTEGER NOT NULL DEFAULT 0,
                     is_system INTEGER DEFAULT 0,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -1722,6 +1723,7 @@ class SchemaManager:
                     'approval_pause_mode': ("VARCHAR(20) NOT NULL DEFAULT 'inherit'" if self.db_type in ['mysql', 'mariadb'] else "TEXT NOT NULL DEFAULT 'inherit'"),
                     'max_requests_per_user': "INTEGER NOT NULL DEFAULT 0",
                     'request_limit_window_hours': "INTEGER NOT NULL DEFAULT 24",
+                    'max_pending_approvals_per_user': "INTEGER NOT NULL DEFAULT 0",
                 }
                 for column, definition in additions.items():
                     if column not in existing_columns:

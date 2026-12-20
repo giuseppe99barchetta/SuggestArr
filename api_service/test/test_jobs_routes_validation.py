@@ -122,6 +122,29 @@ def test_update_job_rejects_invalid_rolling_request_limit(monkeypatch):
     repository.update_job.assert_not_called()
 
 
+@pytest.mark.parametrize("value", [-1, 1001, "many"])
+def test_update_job_rejects_invalid_pending_approval_cap(monkeypatch, value):
+    existing = {"id": 1, "job_type": "recommendation", "owner_id": 1, "media_type": "movie", "user_ids": ["u1"]}
+    client, repository = _make_client(monkeypatch, existing_job=existing)
+
+    response = client.put("/api/jobs/1", json={"max_pending_approvals_per_user": value})
+
+    assert response.status_code == 400
+    assert "max_pending_approvals_per_user" in response.get_json()["message"]
+    repository.update_job.assert_not_called()
+
+
+def test_update_job_accepts_pending_approval_cap(monkeypatch):
+    existing = {"id": 1, "job_type": "recommendation", "owner_id": 1, "media_type": "movie", "user_ids": ["u1"],
+                "enabled": False}
+    client, repository = _make_client(monkeypatch, existing_job=existing)
+
+    response = client.put("/api/jobs/1", json={"max_pending_approvals_per_user": "5"})
+
+    assert response.status_code == 200
+    assert repository.update_job.call_args.args[1]["max_pending_approvals_per_user"] == 5
+
+
 @pytest.mark.parametrize("llm_context", ["x" * 2001, 42, ["Lynch"]])
 def test_update_job_rejects_invalid_llm_context(monkeypatch, llm_context):
     existing = {"id": 1, "job_type": "recommendation", "owner_id": 1, "media_type": "movie", "user_ids": ["u1"]}

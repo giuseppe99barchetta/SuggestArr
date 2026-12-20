@@ -72,6 +72,8 @@ class JellyfinHandler(BaseMediaHandler):
         if not isinstance(user, dict):
             self.logger.error(f"Invalid user object (not a dict): {user}")
             return
+        if self._user_at_pending_cap(user.get('id')):
+            return
         user_name = user.get('name', user.get('id', 'Unknown'))
         self.logger.info(f"Fetching content for user: {user_name}")
 

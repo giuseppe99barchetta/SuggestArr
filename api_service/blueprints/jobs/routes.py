@@ -74,19 +74,20 @@ def _localize_preview(items):
 
 
 def _validate_request_limits(data):
-    """Normalise the optional rolling per-user automation guardrail."""
+    """Normalise the optional per-user automation guardrails."""
     try:
-        if 'max_requests_per_user' in data:
-            data['max_requests_per_user'] = int(data['max_requests_per_user'])
-            if not 0 <= data['max_requests_per_user'] <= 1000:
-                raise ValueError
+        for field in ('max_requests_per_user', 'max_pending_approvals_per_user'):
+            if field in data:
+                data[field] = int(data[field])
+                if not 0 <= data[field] <= 1000:
+                    raise ValueError
         if 'request_limit_window_hours' in data:
             data['request_limit_window_hours'] = int(data['request_limit_window_hours'])
             if not 1 <= data['request_limit_window_hours'] <= 24 * 365:
                 raise ValueError
     except (TypeError, ValueError):
         raise ValueError(
-            'max_requests_per_user must be between 0 and 1000 and '
+            'max_requests_per_user and max_pending_approvals_per_user must be between 0 and 1000 and '
             'request_limit_window_hours must be between 1 and 8760'
         )
 

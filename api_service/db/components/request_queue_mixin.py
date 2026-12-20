@@ -153,7 +153,7 @@ class RequestQueueMixin:
         if self.is_suggestion_blacklisted(tmdb_id, media_type):
             return False
         skip_reason = self._automated_submission_skip_reason(
-            job_id, owner_id, tmdb_id, media_type, user_id,
+            job_id, owner_id, tmdb_id, media_type, user_id, status,
         )
         if skip_reason:
             self.logger.info(
@@ -227,12 +227,18 @@ class RequestQueueMixin:
             self.logger.error("Failed to enqueue %s tmdb:%s: %s", media_type, tmdb_id, e)
             return False
 
-    def _automated_submission_skip_reason(self, job_id, owner_id, tmdb_id, media_type, user_id):
+    def _automated_submission_skip_reason(self, job_id, owner_id, tmdb_id, media_type, user_id,
+                                          status='queued'):
         """Return a guardrail reason for an automated queue item, if any.
 
         Manual requests have no ``job_id`` and are deliberately unaffected.  The
         existing ``max_results`` job setting remains the per-run cap; this adds
-        an optional per-media-user cap over a configurable rolling window.
+        an optional per-media-user cap over a configurable rolling window, and an
+        optional per-media-user cap on suggestions still awaiting approval.
+
+        :param status: Status the new row would get; the approval cap only
+            applies to ``awaiting_approval`` rows.
+        :return: Human-readable skip reason, or None to enqueue.
         """
         if job_id is None:
             return None
@@ -241,8 +247,8 @@ class RequestQueueMixin:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                f"SELECT owner_id, max_requests_per_user, request_limit_window_hours "
-                f"FROM discover_jobs WHERE id={ph}",
+                f"SELECT owner_id, max_requests_per_user, request_limit_window_hours, "
+                f"max_pending_approvals_per_user FROM discover_jobs WHERE id={ph}",
                 (job_id,),
             )
             settings = cursor.fetchone()
@@ -251,9 +257,13 @@ class RequestQueueMixin:
             job_owner_id = settings[0] if settings[0] is not None else owner_id
             max_requests = int(settings[1] or 0)
             window_hours = int(settings[2] or 24)
+            max_pending = int(settings[3] or 0)
 
         if self.should_skip_feedback(job_owner_id, tmdb_id, media_type, user_id):
             return 'personal feedback marked this item as not wanted'
+        if (status == 'awaiting_approval' and max_pending > 0
+                and self.count_pending_approvals(job_id, user_id) >= max_pending):
+            return f'job limit of {max_pending} suggestion(s) awaiting approval per user reached'
         if max_requests <= 0:
             return None
 
@@ -560,6 +570,23 @@ class RequestQueueMixin:
             cursor.execute(_media_user_name_sql(ph), (str(media_user_id),) * 3)
             row = cursor.fetchone()
             return row[0] if row else None
+
+    def count_pending_approvals(self, job_id, user_id) -> int:
+        """Count one media user's suggestions still awaiting approval in a job.
+
+        :param job_id: Job whose rows are counted; other jobs never count.
+        :param user_id: Media user id; None counts the rows without a media user.
+        :return: Number of ``awaiting_approval`` rows.
+        """
+        ph = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                f"SELECT COUNT(*) FROM pending_requests WHERE status='awaiting_approval' "
+                f"AND job_id={ph} AND COALESCE(user_id, '')={ph}",
+                (job_id, '' if user_id is None else str(user_id)),
+            )
+            return cursor.fetchone()[0]
 
     def has_pending_approvals(self, job_id) -> bool:
         ph = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'

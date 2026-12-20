@@ -83,7 +83,8 @@ class JobRepository:
                    pause_if_pending_requests, prevent_suggestions_if_unwatched,
                    unwatched_suggestion_days, created_at, updated_at
                    , delivery_mode, seer_identity_mode, request_profiles, approval_pause_mode,
-                   max_requests_per_user, request_limit_window_hours
+                   max_requests_per_user, request_limit_window_hours,
+                   max_pending_approvals_per_user
             FROM discover_jobs
             ORDER BY is_system DESC, created_at DESC
         """
@@ -118,7 +119,8 @@ class JobRepository:
                    pause_if_pending_requests, prevent_suggestions_if_unwatched,
                    unwatched_suggestion_days, created_at, updated_at
                    , delivery_mode, seer_identity_mode, request_profiles, approval_pause_mode,
-                   max_requests_per_user, request_limit_window_hours
+                   max_requests_per_user, request_limit_window_hours,
+                   max_pending_approvals_per_user
             FROM discover_jobs
             WHERE id = ?
         """
@@ -152,7 +154,8 @@ class JobRepository:
                    pause_if_pending_requests, prevent_suggestions_if_unwatched,
                    unwatched_suggestion_days, created_at, updated_at
                    , delivery_mode, seer_identity_mode, request_profiles, approval_pause_mode,
-                   max_requests_per_user, request_limit_window_hours
+                   max_requests_per_user, request_limit_window_hours,
+                   max_pending_approvals_per_user
             FROM discover_jobs
             WHERE enabled = 1
             ORDER BY is_system DESC, created_at DESC
@@ -208,6 +211,7 @@ class JobRepository:
         approval_pause_mode = job_data.get('approval_pause_mode', 'inherit')
         max_requests_per_user = int(job_data.get('max_requests_per_user', 0))
         request_limit_window_hours = int(job_data.get('request_limit_window_hours', 24))
+        max_pending_approvals_per_user = int(job_data.get('max_pending_approvals_per_user', 0))
 
         query = """
             INSERT INTO discover_jobs (name, job_type, enabled, media_type, filters,
@@ -216,8 +220,8 @@ class JobRepository:
                                        prevent_suggestions_if_unwatched, unwatched_suggestion_days,
                                        delivery_mode, seer_identity_mode, request_profiles,
                                        approval_pause_mode, max_requests_per_user,
-                                       request_limit_window_hours)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                       request_limit_window_hours, max_pending_approvals_per_user)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         params = (
             job_data['name'],
@@ -234,7 +238,7 @@ class JobRepository:
             pause_if_pending_requests,
             prevent_unwatched,
             unwatched_days, delivery_mode, identity_mode, request_profiles, approval_pause_mode,
-            max_requests_per_user, request_limit_window_hours
+            max_requests_per_user, request_limit_window_hours, max_pending_approvals_per_user
         )
 
         with self.db.get_connection() as conn:
@@ -323,7 +327,8 @@ class JobRepository:
             update_fields.append("unwatched_suggestion_days = ?")
             params.append(int(job_data['unwatched_suggestion_days']))
 
-        for field in ('max_requests_per_user', 'request_limit_window_hours'):
+        for field in ('max_requests_per_user', 'request_limit_window_hours',
+                      'max_pending_approvals_per_user'):
             if field in job_data:
                 update_fields.append(f"{field} = ?")
                 params.append(int(job_data[field]))
@@ -709,6 +714,7 @@ class JobRepository:
                 , 'approval_pause_mode': row[20] if len(row) > 20 else 'inherit'
                 , 'max_requests_per_user': row[21] if len(row) > 21 else 0
                 , 'request_limit_window_hours': row[22] if len(row) > 22 else 24
+                , 'max_pending_approvals_per_user': row[23] if len(row) > 23 else 0
             }
 
         # Parse filters JSON
@@ -741,6 +747,7 @@ class JobRepository:
         data['approval_pause_mode'] = data.get('approval_pause_mode') or 'inherit'
         data['max_requests_per_user'] = int(data.get('max_requests_per_user') or 0)
         data['request_limit_window_hours'] = int(data.get('request_limit_window_hours') or 24)
+        data['max_pending_approvals_per_user'] = int(data.get('max_pending_approvals_per_user') or 0)
         if isinstance(data.get('request_profiles'), str):
             try:
                 data['request_profiles'] = json.loads(data['request_profiles'])
@@ -769,7 +776,8 @@ class JobRepository:
                    pause_if_pending_requests, prevent_suggestions_if_unwatched,
                    unwatched_suggestion_days, created_at, updated_at,
                    delivery_mode, seer_identity_mode, request_profiles, approval_pause_mode,
-                   max_requests_per_user, request_limit_window_hours
+                   max_requests_per_user, request_limit_window_hours,
+                   max_pending_approvals_per_user
             FROM discover_jobs
             WHERE is_system = 1
             LIMIT 1

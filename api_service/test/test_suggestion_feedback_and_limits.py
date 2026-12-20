@@ -35,7 +35,8 @@ def _queue():
             id INTEGER PRIMARY KEY,
             owner_id INTEGER,
             max_requests_per_user INTEGER NOT NULL DEFAULT 0,
-            request_limit_window_hours INTEGER NOT NULL DEFAULT 24
+            request_limit_window_hours INTEGER NOT NULL DEFAULT 24,
+            max_pending_approvals_per_user INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE pending_requests (
             id INTEGER PRIMARY KEY,
@@ -135,7 +136,7 @@ def test_dry_run_explains_feedback_exclusion():
 def test_negative_feedback_blocks_only_matching_automated_job_owner_and_profile():
     queue, connection = _queue()
     connection.executescript("""
-        INSERT INTO discover_jobs VALUES (1, 7, 0, 24);
+        INSERT INTO discover_jobs VALUES (1, 7, 0, 24, 0);
         INSERT INTO pending_requests(id,tmdb_id,media_type,user_id,payload,owner_id)
         VALUES (1,'42','movie','plex-a','{}',7);
     """)
@@ -149,7 +150,7 @@ def test_negative_feedback_blocks_only_matching_automated_job_owner_and_profile(
 def test_rolling_limit_applies_per_job_and_media_user():
     queue, connection = _queue()
     connection.executescript("""
-        INSERT INTO discover_jobs VALUES (1, 7, 2, 24);
+        INSERT INTO discover_jobs VALUES (1, 7, 2, 24, 0);
         INSERT INTO pending_requests(id,tmdb_id,media_type,user_id,payload,owner_id,job_id,created_at)
         VALUES
             (1,'11','movie','plex-a','{}',7,1,CURRENT_TIMESTAMP),
@@ -303,7 +304,7 @@ def test_saving_a_rating_keeps_a_title_a_later_rating_omits():
 
 def test_every_rating_offered_on_a_card_stops_the_title_returning():
     queue, connection = _queue()
-    connection.execute("INSERT INTO discover_jobs VALUES (1, 7, 0, 24)")
+    connection.execute("INSERT INTO discover_jobs VALUES (1, 7, 0, 24, 0)")
     connection.commit()
 
     # Liking something you have already watched must still suppress it: re-suggesting it

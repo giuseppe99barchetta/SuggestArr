@@ -189,7 +189,8 @@ def _job_payload(job):
               'pause_if_pending_requests', 'prevent_suggestions_if_unwatched',
                 'unwatched_suggestion_days', 'delivery_mode', 'seer_identity_mode',
                 'request_profiles', 'approval_pause_mode', 'max_requests_per_user',
-                'request_limit_window_hours', 'created_at', 'updated_at')
+                'request_limit_window_hours', 'max_pending_approvals_per_user',
+                'created_at', 'updated_at')
     return {field: job.get(field) for field in fields}
 
 
