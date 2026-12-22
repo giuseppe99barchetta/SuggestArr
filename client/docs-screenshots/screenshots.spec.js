@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "@playwright/test";
+import { WHATS_NEW } from "../src/data/releaseNotes.js";
 
 // Documentation screenshots of the real dashboard against a mocked API.
 // With TMDB_API_KEY set, titles, ratings and posters come from TMDb (real movies and shows);
@@ -145,13 +146,15 @@ const recap = {
   preferences: { reminder_mode: "enabled" }, posters: [], can_support: false,
 };
 async function mockApi(page, unmocked) {
-  await page.addInitScript(() => {
+  await page.addInitScript((seen) => {
+    // Keep the "What's new" popup out of the screenshots.
+    localStorage.setItem("suggestarr-whats-new-seen", seen);
     localStorage.setItem("suggestarr_tour_done", "1");
     localStorage.setItem("suggestarr_jobs_tour_done", "1");
     // Keep the seasonal "year in stories" banner out of the screenshots.
     const year = new Date().getFullYear();
     [year - 1, year].forEach((y) => localStorage.setItem(`suggestarr-year-recap-announced:${y}`, "1"));
-  });
+  }, JSON.stringify([WHATS_NEW.id]));
   await page.route("https://image.tmdb.org/**", (route) => {
     const url = route.request().url();
     if (!url.includes("/docs-")) return route.continue();
