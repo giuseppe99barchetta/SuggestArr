@@ -103,7 +103,7 @@ class WebhookMixin:
         """A user's own notification destination, or None.
 
         :param user_id: SuggestArr account id.
-        :return: ``{'format', 'url', 'allow_private'}`` or None.
+        :return: A config with ``format``, ``url``, ``allow_private`` and optional ``availability_enabled``, or None.
         """
         ph = "%s" if self.db_type in ("mysql", "mariadb", "postgres") else "?"
         with self.get_connection() as conn:
@@ -116,12 +116,14 @@ class WebhookMixin:
             return None
 
     def enqueue_personal_notification(self, user_id, event, text):
-        """Queue a chat message to one user's own destination, if they set one.
+        """Queue a chat message to one user's own destination, respecting their availability preference.
 
         :return: True when a delivery was queued.
         """
         config = self.get_personal_notification(user_id)
         if not config or not config.get("url"):
+            return False
+        if event == "request.available" and config.get("availability_enabled") is False:
             return False
         url, body = render_notification(config["format"], config["url"], text)
         query = """INSERT INTO webhook_deliveries

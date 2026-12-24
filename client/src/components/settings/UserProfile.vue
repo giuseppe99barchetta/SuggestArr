@@ -57,11 +57,11 @@
           </form>
         </SectionCard>
 
-        <SectionCard icon="fas fa-bell" title="Notifications" description="Get a message when one of your requests is ready to watch.">
+        <SectionCard icon="fas fa-bell" title="Notifications" description="Choose where to receive alerts. Keep your Telegram destination saved to receive rating prompts there.">
           <form class="flex flex-col gap-3" @submit.prevent="saveNotify">
             <div role="radiogroup" aria-label="Service" class="grid grid-cols-3 gap-2">
               <label v-for="option in notifyFormats" :key="option.value" class="flex cursor-pointer items-center justify-center gap-2 rounded-ctl border px-3 py-2.5 text-sm font-semibold has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand-ink" :class="notify.format === option.value ? 'border-brand-ink bg-brand-soft text-brand-ink' : 'border-edge-strong text-ink-2 hover:border-ink-4'">
-                <input v-model="notify.format" type="radio" name="notify-format" :value="option.value" class="sr-only" />
+                <input v-model="notify.format" type="radio" name="notify-format" :value="option.value" class="sr-only" :disabled="notifyBusy" />
                 <i aria-hidden="true" :class="option.icon"></i>{{ option.label }}
               </label>
             </div>
@@ -69,11 +69,12 @@
               <input v-model.trim="notify.url" type="url" class="ui-input" :placeholder="notifyFormat.placeholder" maxlength="500" required :disabled="notifyBusy" />
               <span class="text-xs font-normal text-ink-4">{{ notifyFormat.hint }}</span>
             </label>
+            <BaseCheckbox v-model="notify.availability_enabled" label="Notify me when a request is ready to watch" description="Turning this off leaves rating prompts unchanged." :disabled="notifyBusy" />
             <div class="flex flex-wrap gap-2">
               <button type="submit" class="ui-btn-primary" :disabled="notifyBusy || !notify.url">Save</button>
               <template v-if="notifySaved">
                 <button type="button" class="ui-btn" :disabled="notifyBusy" @click="testNotify"><i aria-hidden="true" class="fas fa-paper-plane"></i>Send test</button>
-                <button type="button" class="ui-btn border-0 bg-transparent text-ink-3 hover:text-bad" :disabled="notifyBusy" @click="removeNotify">Turn off</button>
+                <button type="button" class="ui-btn border-0 bg-transparent text-ink-3 hover:text-bad" :disabled="notifyBusy" @click="removeNotify">Remove destination</button>
               </template>
             </div>
             <p v-if="notifyError" role="alert" class="ui-alert-bad">{{ notifyError }}</p>
@@ -272,6 +273,7 @@ import {
 import { CHAT_FORMATS } from '@/utils/notificationFormats.js';
 import { discordEndpointUrl } from '@/utils/discordEndpoint.js';
 import SectionCard from '@/components/ui/SectionCard.vue';
+import BaseCheckbox from '@/components/common/BaseCheckbox.vue';
 import ToggleTrack from '@/components/common/ToggleTrack.vue';
 import TraktMediaUsers from './TraktMediaUsers.vue';
 import SimklMediaUsers from './SimklMediaUsers.vue';
@@ -290,11 +292,13 @@ const PROVIDER_META = {
   plex:     { label: 'Plex',     icon: 'fas fa-play-circle' },
 };
 
+const DEFAULT_NOTIFICATION = { format: 'discord', url: '', availability_enabled: true };
+
 export default {
   name: 'UserProfile',
   emits: ['profile-updated'],
 
-  components: { PageHeader, SectionCard, ToggleTrack, TraktMediaUsers, SimklMediaUsers, FloppyMediaUsers, ApiKeysPanel, UserAiProvider, RecapPreferences, UserAvatar },
+  components: { PageHeader, SectionCard, BaseCheckbox, ToggleTrack, TraktMediaUsers, SimklMediaUsers, FloppyMediaUsers, ApiKeysPanel, UserAiProvider, RecapPreferences, UserAvatar },
 
   // The dashboard shell passes props this page does not declare.
   inheritAttrs: false,
@@ -315,9 +319,9 @@ export default {
       themeChoice: readThemeChoice(),
       confirmReject: confirmsReject(),
       notifyFormats: CHAT_FORMATS,
-      notify: { format: 'discord', url: '' },
+      notify: { ...DEFAULT_NOTIFICATION },
       notifySaved: false,
-      notifyBusy: false,
+      notifyBusy: true,
       notifyError: '',
       notifySuccess: '',
       ratingChannels: [
@@ -530,11 +534,13 @@ export default {
       try {
         const { data } = await getMyNotifications();
         if (data.url) {
-          this.notify = { format: data.format, url: data.url };
+          this.notify = { format: data.format, url: data.url, availability_enabled: data.availability_enabled !== false };
           this.notifySaved = true;
         }
       } catch {
         // The card stays usable for setting a destination.
+      } finally {
+        this.notifyBusy = false;
       }
     },
     async runNotify(action, success) {
@@ -563,10 +569,10 @@ export default {
     removeNotify() {
       return this.runNotify(async () => {
         await deleteMyNotifications();
-        this.notify = { format: 'discord', url: '' };
+        this.notify = { ...DEFAULT_NOTIFICATION };
         this.notifySaved = false;
         await this.loadRatingPrompt();
-      }, 'Notifications turned off.');
+      }, 'Destination removed.');
     },
     // ── Rating prompts ─────────────────────────────────────────────────────
     async loadRatingPrompt() {
