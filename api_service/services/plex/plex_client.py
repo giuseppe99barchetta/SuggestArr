@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ElementTree
 import aiohttp
 from api_service.services.http.base_client import BaseHTTPClient
 from api_service.config.logger_manager import LoggerManager
-from api_service.exceptions.api_exceptions import PlexConnectionError, PlexClientError
+from api_service.exceptions.api_exceptions import LibraryUnreadError, PlexConnectionError, PlexClientError
 from api_service.utils.ssrf_guard import normalize_base_url
 
 
@@ -296,7 +296,7 @@ class PlexClient(BaseHTTPClient):
     async def get_libraries(self):
         """
         Retrieves a list of libraries (sections) from the Plex server asynchronously.
-        :return: A list of libraries in JSON format if successful, otherwise an empty list.
+        :return: A list of libraries in JSON format if successful, otherwise None.
         """
         self.logger.info("Fetching libraries from Plex.")
 
@@ -312,7 +312,7 @@ class PlexClient(BaseHTTPClient):
         except aiohttp.ClientError as e:
             self.logger.error("An error occurred while retrieving libraries: %s", str(e))
 
-        return []
+        return None
 
     async def get_metadata_provider_id(self, item_id, provider='tmdb'):
         """
@@ -369,7 +369,8 @@ class PlexClient(BaseHTTPClient):
     async def get_all_library_items(self):
         """
         Retrieves all items from the specified libraries or all libraries if no specific IDs are provided.
-        :return: A dictionary of items organized by library name.
+        :return: A dictionary of items organized by media type.
+        :raises LibraryUnreadError: When a library could not be read; it carries what the others returned.
         """
         results_by_library = {}
         
@@ -385,6 +386,8 @@ class PlexClient(BaseHTTPClient):
                     libraries.append({'key': lib, 'title': f'Library {index}'})
         else:
             libraries = await self.get_libraries()
+            if libraries is None:
+                raise LibraryUnreadError("Plex: could not list the libraries")
     
         if not libraries:
             self.logger.error("No libraries found.")
@@ -395,13 +398,16 @@ class PlexClient(BaseHTTPClient):
             self._fetch_library_items(session, library, results_by_library)
             for library in libraries
         ]
-        await asyncio.gather(*tasks)
+        unread = [name for name in await asyncio.gather(*tasks) if name]
+        if unread:
+            raise LibraryUnreadError(f"Plex: could not read {', '.join(unread)}", results_by_library)
     
         return results_by_library if results_by_library else None
     
     async def _fetch_library_items(self, session, library, results_by_library):
         """
         Fetch items for a single library and update results_by_library.
+        :return: The library's name when it could not be read, None when it was or it no longer exists.
         """
         library_id = library.get('key')
         library_name = library.get('title')
@@ -427,13 +433,13 @@ class PlexClient(BaseHTTPClient):
                     if response.status != 200:
                         # Drop the library rather than report a partial one as complete.
                         self.logger.error("Failed to get items for library %s: %d", library_name, response.status)
-                        return
+                        return None if response.status == 404 else library_name
                     container = (await self._safe_json_decode(response)).get('MediaContainer', {})
 
                 page = container.get('Metadata', [])
                 if not isinstance(page, list):
                     self.logger.error(f"Expected list for items, got {type(page)}")
-                    return
+                    return library_name
                 items.extend(page)
                 start += len(page)
                 total = container.get('totalSize')
@@ -468,6 +474,7 @@ class PlexClient(BaseHTTPClient):
             if library_type:
                 results_by_library.setdefault(library_type, []).extend(processed_items)
             self.logger.info(f"Retrieved {len(processed_items)} items in {library_name} with TMDB IDs")
+            return None
 
         except aiohttp.ClientError as e:
             self.logger.error(f"Client error for library {library_name}: {e}")
@@ -475,3 +482,4 @@ class PlexClient(BaseHTTPClient):
             self.logger.error(f"Timeout error for library {library_name}")
         except Exception as e:
             self.logger.error(f"An unexpected error occurred for library {library_name}: {e}")
+        return library_name

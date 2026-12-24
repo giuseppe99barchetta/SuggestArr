@@ -13,6 +13,7 @@ from api_service.config.logger_manager import LoggerManager
 from api_service.services.config_service import ConfigService
 from api_service.services.filter_normalization import build_tmdb_params, normalize_filters
 from api_service.config.config import get_request_backend
+from api_service.exceptions.api_exceptions import LibraryUnreadError
 from api_service.services.library_content import load_library_content
 from api_service.services.llm.llm_service import (
     MAX_EXCLUSION_ITEMS,
@@ -218,6 +219,9 @@ class AiSearchService:
             from api_service.services.seer.seer_client import SeerClient  # local import avoids circular deps
             async with SeerClient(self.config["SEER_API_URL"], self.config.get("SEER_TOKEN")) as seer_client:
                 return await load_library_content(self.config, seer_client)
+        except LibraryUnreadError as exc:
+            logger.warning("The library is incomplete for AI Search: %s", exc)
+            return exc.content
         except Exception as exc:
             logger.warning("Could not load the library for AI Search: %s", exc)
             return {}

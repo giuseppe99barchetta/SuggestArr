@@ -183,20 +183,20 @@ class TestGetLibraries(unittest.IsolatedAsyncioTestCase):
             result = await self.client.get_libraries()
         self.assertEqual(len(result), 2)
 
-    async def test_returns_empty_list_on_http_error(self):
+    async def test_returns_none_on_http_error(self):
         resp = _error_response(401)
         session = MagicMock()
         session.get = MagicMock(return_value=resp)
         with patch.object(self.client, '_get_session', AsyncMock(return_value=session)):
             result = await self.client.get_libraries()
-        self.assertEqual(result, [])
+        self.assertIsNone(result)
 
-    async def test_returns_empty_list_on_network_error(self):
+    async def test_returns_none_on_network_error(self):
         session = MagicMock()
         session.get = MagicMock(side_effect=aiohttp.ClientError('timeout'))
         with patch.object(self.client, '_get_session', AsyncMock(return_value=session)):
             result = await self.client.get_libraries()
-        self.assertEqual(result, [])
+        self.assertIsNone(result)
 
 
 # ---------------------------------------------------------------------------

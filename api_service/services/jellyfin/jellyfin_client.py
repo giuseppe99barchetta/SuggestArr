@@ -10,6 +10,7 @@ import asyncio
 from api_service.utils.ssrf_guard import normalize_base_url
 from api_service.services.http.base_client import BaseHTTPClient
 from api_service.config.logger_manager import LoggerManager
+from api_service.exceptions.api_exceptions import LibraryUnreadError
 
 # Constants
 LIBRARY_FETCH_TIMEOUT = 120  # Timeout in seconds for full-library bulk fetches
@@ -89,11 +90,14 @@ class JellyfinClient(BaseHTTPClient):
         """
         Retrieves all Movie and Series items from the specified libraries.
         Returns a dict with keys: 'movie' and 'tv'.
+        :raises LibraryUnreadError: When a library could not be read; it carries what the others returned.
         """
         results_by_library = {"movie": [], "tv": []}
 
         if not self.libraries:
-            raw = await self.get_libraries() or []
+            raw = await self.get_libraries()
+            if raw is None:
+                raise LibraryUnreadError("Jellyfin/Emby: could not list the libraries")
             # get_libraries() returns raw Jellyfin VirtualFolders format (ItemId/Name).
             # Normalize to the internal {id, name} shape expected by all callers so
             # that get_recent_items() works correctly when libraries weren't pre-configured.
@@ -117,7 +121,9 @@ class JellyfinClient(BaseHTTPClient):
             self._fetch_library_items(session, library, results_by_library, user_id)
             for library in libraries
         ]
-        await asyncio.gather(*tasks)
+        unread = [name for name in await asyncio.gather(*tasks) if name]
+        if unread:
+            raise LibraryUnreadError(f"Jellyfin/Emby: could not read {', '.join(unread)}", results_by_library)
 
         return results_by_library
 
@@ -162,7 +168,7 @@ class JellyfinClient(BaseHTTPClient):
         :param results_by_library: Dict with 'movie' and 'tv' lists to populate.
         :param user_id: Optional Jellyfin user ID to scope the query; without it
             Jellyfin may return only part of the library.
-        :return: The updated results_by_library dict.
+        :return: The library's name when it could not be read, None when it was or it no longer exists.
         """
         library_id = library.get('id') if isinstance(library, dict) else None
         library_name = library.get('name') if isinstance(library, dict) else None
@@ -193,7 +199,7 @@ class JellyfinClient(BaseHTTPClient):
             ) as response:
                 if response.status != 200:
                     self.logger.error("Failed to get items for library %s: %d", library_name, response.status)
-                    return
+                    return None if response.status == 404 else str(library_name or library_id)
 
                 data = await response.json()
                 items = data.get("Items", [])
@@ -216,9 +222,8 @@ class JellyfinClient(BaseHTTPClient):
                 self.logger.info("Retrieved %d valid items in %s", added, library_name)
 
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-            self.logger.error("Error retrieving items for library %s: %s", library_name, str(e))
-
-        return results_by_library
+            self.logger.error("Error retrieving items for library %s: %s", library_name, str(e) or type(e).__name__)
+            return str(library_name or library_id)
 
     async def get_recent_items(self, user):
         """

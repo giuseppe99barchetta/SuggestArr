@@ -63,6 +63,8 @@ class BaseMediaHandler(ABC):
     rotate_history = False
 
     
+    library_unread = None  # why the media server's library is incomplete, set by the job
+
     def __init__(self, seer_client, tmdb_client, logger,
                  max_similar_movie, max_similar_tv, library_anime_map=None,
                  use_llm=None, request_delay=0, honor_seer_discovery=False,
@@ -261,13 +263,16 @@ class BaseMediaHandler(ABC):
         availability also covers items matched through TVDB or IMDb. Goes through
         the shared owned-content policy with the library this handler already
         loaded, so the media server is not scanned twice. Skipped when "Exclude
-        Downloaded Content" is off for this run, and never raises. Works without a
-        Seer client (direct Radarr/Sonarr backend): only the other sources are used.
+        Downloaded Content" is off for this run. Works without a Seer client (direct
+        Radarr/Sonarr backend): only the other sources are used.
+
+        :raises LibraryUnreadError: When titles already in the library cannot be told apart.
         """
         merge_content_sets(
             self.existing_content_sets,
             await load_library_content(
                 load_env_vars(), self.seer_client, media_server_content=self.existing_content_sets,
+                unread=self.library_unread,
             ),
         )
 

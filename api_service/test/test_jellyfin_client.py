@@ -17,6 +17,7 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from api_service.exceptions.api_exceptions import LibraryUnreadError
 from api_service.services.jellyfin.jellyfin_client import JellyfinClient, RECENT_ITEMS_CONCURRENCY
 
 
@@ -349,14 +350,12 @@ class TestGetAllLibraryItems(unittest.IsolatedAsyncioTestCase):
 
     async def test_returns_none_when_no_libraries(self):
         self.client.libraries = []
-        # get_libraries is not called when libraries is explicitly []
-        # but get_all_library_items should guard and return None
-        # The method actually checks `if not libraries` after assignment
-        result = await self.client.get_all_library_items()
+        with patch.object(self.client, 'get_libraries', AsyncMock(return_value=[])):
+            result = await self.client.get_all_library_items()
         self.assertIsNone(result)
 
-    async def test_continues_on_non_200_for_a_library(self):
-        """A 4xx from one library should be skipped; others still processed."""
+    async def test_reports_a_library_that_answers_an_error(self):
+        """One failed library is reported; the others are still processed."""
         responses = iter([
             _mock_response(500),                                          # lib1 fails
             _mock_response(200, {'Items': [
@@ -370,11 +369,12 @@ class TestGetAllLibraryItems(unittest.IsolatedAsyncioTestCase):
         session = MagicMock()
         session.get = MagicMock(side_effect=get_side_effect)
         with patch.object(self.client, '_get_session', AsyncMock(return_value=session)):
-            result = await self.client.get_all_library_items()
+            with self.assertRaises(LibraryUnreadError) as raised:
+                await self.client.get_all_library_items()
 
-        self.assertEqual(len(result['movie']), 1)
+        self.assertEqual(len(raised.exception.content['movie']), 1)
 
-    async def test_continues_on_client_error_for_a_library(self):
+    async def test_reports_a_library_with_a_client_error(self):
         import aiohttp
         responses = iter([
             aiohttp.ClientError('network down'),                          # lib1 raises
@@ -392,9 +392,10 @@ class TestGetAllLibraryItems(unittest.IsolatedAsyncioTestCase):
         session = MagicMock()
         session.get = MagicMock(side_effect=get_side_effect)
         with patch.object(self.client, '_get_session', AsyncMock(return_value=session)):
-            result = await self.client.get_all_library_items()
+            with self.assertRaises(LibraryUnreadError) as raised:
+                await self.client.get_all_library_items()
 
-        self.assertEqual(len(result['tv']), 1)
+        self.assertEqual(len(raised.exception.content['tv']), 1)
 
 
 # ---------------------------------------------------------------------------
