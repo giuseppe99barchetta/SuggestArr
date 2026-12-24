@@ -4,6 +4,7 @@ import threading
 
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.list_import_repository import ListImportRepository
+from api_service.exceptions.api_exceptions import LibraryUnreadError
 from api_service.jobs.list_import_automation import ListImportAutomation
 from api_service.services.public_lists import PublicListError
 from api_service.utils.asyncio_loop import run_coroutine_sync
@@ -39,7 +40,8 @@ async def execute_import(owner_id, run_id, token=None):
                 repository.update(run_id, token, 0, scanned, requested, 'completed')
                 return
     except Exception as exc:
-        message = str(exc) if isinstance(exc, PublicListError) else 'Import failed. Retry to continue safely.'
+        message = (str(exc) if isinstance(exc, (PublicListError, LibraryUnreadError))
+                   else 'Import failed. Retry to continue safely.')
         repository.update(run_id, token, offset, scanned, requested, 'failed', message)
         logger.error('One-time list import %s failed (%s).', run_id, type(exc).__name__)
     finally:
