@@ -337,8 +337,9 @@ class PlexClient(BaseHTTPClient):
                     self.logger.debug("No %s GUID found for item %s (available GUIDs: %s)", provider, item_id, [g.get('id') for g in guids])
                 else:
                     self.logger.error("Failed to retrieve metadata for item %s: %d", item_id, response.status)
-        except aiohttp.ClientError as e:
-            self.logger.error("An error occurred while retrieving metadata for item %s: %s", item_id, str(e))
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            self.logger.error("An error occurred while retrieving metadata for item %s: %s",
+                              item_id, str(e) or type(e).__name__)
 
         return None
     
