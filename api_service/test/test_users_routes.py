@@ -300,6 +300,11 @@ class TestCreateUser(_UsersBlueprintBase):
                                       "password": "x" * (MIN_PASSWORD_LENGTH - 1)})
         self.assertEqual(resp.status_code, 400)
 
+    def test_password_over_the_bcrypt_limit_returns_400(self):
+        resp = self.client.post('/api/users', json={"username": "u", "password": "x" * 73})
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn('72', resp.get_json()['error'])
+
     def test_too_long_username_returns_400(self):
         resp = self.client.post('/api/users',
                                 json={"username": "a" * 65,

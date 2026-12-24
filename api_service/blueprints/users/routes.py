@@ -33,7 +33,7 @@ from api_service.utils.ssrf_guard import normalize_base_url
 
 from flask import Blueprint, jsonify, request, g
 
-from api_service.auth.auth_service import AuthService, MIN_PASSWORD_LENGTH
+from api_service.auth.auth_service import AuthService
 from api_service.auth.limiter import limiter
 from api_service.auth.middleware import TAB_ALIASES, require_role
 from api_service.blueprints.avatar import user_avatar_response
@@ -218,8 +218,9 @@ def create_user():
         return jsonify({"error": "Username and password are required"}), 400
     if len(username) > 64:
         return jsonify({"error": "Username must be 64 characters or fewer"}), 400
-    if len(password) < MIN_PASSWORD_LENGTH:
-        return jsonify({"error": f"Password must be at least {MIN_PASSWORD_LENGTH} characters"}), 400
+    password_error = AuthService.password_error(password)
+    if password_error:
+        return jsonify({"error": password_error}), 400
     if role not in _VALID_ROLES:
         return jsonify({"error": f"Role must be one of: {', '.join(sorted(_VALID_ROLES))}"}), 400
 

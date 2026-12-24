@@ -35,6 +35,7 @@ REFRESH_TOKEN_EXPIRE_DAYS = 7
 
 # Minimum password length enforced at creation time.
 MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_BYTES = 72  # bcrypt raises an error above this
 
 
 class AuthService:
@@ -47,6 +48,23 @@ class AuthService:
     # ------------------------------------------------------------------
     # Password hashing
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def password_error(password: str) -> str | None:
+        """
+        Check a new password against the length rules.
+
+        Args:
+            password: Plain-text password supplied by the user.
+
+        Returns:
+            str | None: Message for the user, or None when the password is acceptable.
+        """
+        if len(password) < MIN_PASSWORD_LENGTH:
+            return f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+        if len(password.encode('utf-8')) > MAX_PASSWORD_BYTES:
+            return f"Password must be at most {MAX_PASSWORD_BYTES} bytes (accented letters and emoji count more than one)"
+        return None
 
     @staticmethod
     def hash_password(password: str) -> str:
