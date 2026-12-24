@@ -1,4 +1,5 @@
 import errno
+import io
 import os
 import shutil
 import tempfile
@@ -61,29 +62,39 @@ def _cache_config(config: dict, generation: int):
 def replace_config_file(write):
     """Replace config.yaml in one step: readers see the old or the new file, never half of one.
 
+    Where that is impossible (config.yaml mounted on its own, a folder we cannot write to, or a file whose
+    owner we cannot keep) the file is written in place.
+
     Args:
         write: Callable that writes the new content to the text stream it is given.
     """
+    content = io.StringIO()
+    write(content)
     target = os.path.realpath(CONFIG_PATH)
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target), prefix='.config-', suffix='.tmp')
+    temporary = None
     try:
+        fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target), prefix='.config-', suffix='.tmp')
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            write(stream)
+            stream.write(content.getvalue())
             stream.flush()
             os.fsync(stream.fileno())
         if os.path.exists(target):
+            previous = os.stat(target)
+            if hasattr(os, 'chown'):  # not on Windows
+                os.chown(temporary, previous.st_uid, previous.st_gid)
             shutil.copymode(target, temporary)
         else:
             os.chmod(temporary, 0o644)
-        try:
-            os.replace(temporary, target)
-        except OSError as exc:
-            if exc.errno != errno.EBUSY:
-                raise
-            shutil.copyfile(temporary, target)  # config.yaml is itself a bind mount and cannot be replaced
+        os.replace(temporary, target)
+    except OSError as exc:
+        in_place = exc.errno in (errno.EBUSY, errno.EACCES, errno.EPERM, errno.EROFS)
+        if not in_place or not os.path.exists(target):
+            raise
+        with open(target, 'w', encoding='utf-8') as stream:
+            stream.write(content.getvalue())
     finally:
-        if os.path.exists(temporary):
+        if temporary and os.path.exists(temporary):
             os.remove(temporary)
 
 

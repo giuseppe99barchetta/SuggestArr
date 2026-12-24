@@ -1,5 +1,6 @@
 """config.yaml must never be seen half written, nor lose an update made at the same time."""
 import errno
+import os
 import threading
 from unittest.mock import patch
 
@@ -106,4 +107,34 @@ def test_a_bind_mounted_config_file_is_still_saved(config_path):
     with patch.object(config_module.os, 'replace', side_effect=OSError(errno.EBUSY, 'busy')):
         config_module.replace_config_file(lambda stream: stream.write('DB_TYPE: mysql\n'))
     assert config_path.read_text() == 'DB_TYPE: mysql\n'
+    assert [p.name for p in config_path.parent.iterdir()] == ['config.yaml']
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason='root can write anywhere')
+def test_a_config_file_in_a_read_only_folder_is_still_saved(config_path):
+    """config.yaml may be the only writable path of a container that does not run as root."""
+    config_path.parent.chmod(0o555)
+    try:
+        config_module.save_session_token('token')
+    finally:
+        config_path.parent.chmod(0o755)
+    assert yaml.safe_load(config_path.read_text())['SEER_SESSION_TOKEN'] == 'token'
+
+
+def test_a_save_keeps_the_file_owner(config_path):
+    """A server running as root must not take the file away from the user who edits it by hand."""
+    other_groups = [group for group in os.getgroups() if group != config_path.stat().st_gid]
+    if not other_groups:
+        pytest.skip('needs a second group')
+    os.chown(config_path, -1, other_groups[0])
+    config_module.save_session_token('token')
+    assert config_path.stat().st_gid == other_groups[0]
+
+
+def test_a_file_whose_owner_cannot_be_kept_is_written_in_place(config_path):
+    inode = config_path.stat().st_ino
+    with patch.object(config_module.os, 'chown', side_effect=PermissionError(errno.EPERM, 'not permitted')):
+        config_module.save_session_token('token')
+    assert config_path.stat().st_ino == inode
+    assert yaml.safe_load(config_path.read_text())['SEER_SESSION_TOKEN'] == 'token'
     assert [p.name for p in config_path.parent.iterdir()] == ['config.yaml']
