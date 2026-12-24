@@ -242,6 +242,30 @@ class TestPlexSelfLink(_IntegrationsBase):
         self.assertEqual(stored["external_username"], "plex_user")
         self.assertIsNone(stored["access_token"])
 
+    def test_server_owner_is_stored_under_the_id_the_server_uses(self):
+        """The owner is account 1 on their own server, whatever their plex.tv id is."""
+        self.FakeDB.get_media_profiles_by_provider = lambda _self, provider: []
+        self.FakeDB.move_media_user_identity = lambda _self, *args, **kwargs: True
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {"user": {"id": 777, "username": "plex_user"}}
+
+        with patch(
+            "api_service.blueprints.integrations.routes.http_requests.post",
+            return_value=mock_response,
+        ), patch(
+            "api_service.blueprints.users.routes.list_plex_server_users",
+            return_value=[{"id": 1, "name": "plex_user"}],
+        ):
+            resp = self.client.post(
+                "/api/integrations/plex/link",
+                json={"username": "plex_user", "password": "secret"},
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self._profiles[0]["external_user_id"], "1")
+        self.assertEqual(resp.get_json()["external_user_id"], "1")
+
 
 if __name__ == "__main__":
     unittest.main()
