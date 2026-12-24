@@ -1,7 +1,8 @@
 """Integration tests for watched-media editing against a real SQLite database."""
 import os
 import tempfile
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 import unittest
 from unittest.mock import patch
 
@@ -54,6 +55,23 @@ class TestWatchedMediaUpdate(unittest.TestCase):
         seeds = self.db.get_watched_media_seeds(self.owner)
         self.assertEqual(len(seeds), 1)
         self.assertTrue(seeds[0]['excluded'])
+
+    def test_seed_dates_are_utc_whatever_the_server_time_zone(self):
+        """Stored times are UTC; Trakt and server seeds they are sorted with are too."""
+        with self.db.get_connection() as conn:
+            conn.execute("UPDATE watched_media SET watched_at='2026-01-02 03:04:05'")
+            conn.commit()
+        previous = os.environ.get('TZ')
+        os.environ['TZ'] = 'America/New_York'
+        time.tzset()
+        try:
+            seed = self.db.get_watched_media_seeds(self.owner)[0]
+        finally:
+            os.environ.pop('TZ')
+            if previous is not None:
+                os.environ['TZ'] = previous
+            time.tzset()
+        self.assertEqual(seed['date'], int(datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc).timestamp()))
 
     def test_other_identity_cannot_update(self):
         self.assertIsNone(self.db.update_watched_media(self.other, self.item['id'], {'rating': 1}))
