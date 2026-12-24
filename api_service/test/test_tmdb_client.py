@@ -173,6 +173,13 @@ class TestApplyFilters(unittest.TestCase):
         self.assertFalse(client._apply_filters({**_MOVIE_ITEM, 'genre_ids': [18]}, 'movie')['passed'])
         self.assertFalse(client._apply_filters({**_MOVIE_ITEM, 'genre_ids': [16, 37]}, 'movie')['passed'])
 
+    def test_preview_keeps_the_failed_include_list_when_an_exclude_list_is_set(self):
+        client = _make_client(filter_genres_include=[{'id': 99, 'name': 'Documentary'}],
+                              filter_genre=[{'id': 27, 'name': 'Horror'}])
+        result = client._apply_filters(_MOVIE_ITEM, 'movie')
+        self.assertFalse(result['passed'])
+        self.assertFalse(result['genres']['passed'])
+
     def test_skips_tmdb_rating_check_when_rating_source_is_imdb(self):
         """When rating_source='imdb', TMDB rating/votes filters should be skipped."""
         client = _make_client(tmdb_threshold=90, tmdb_min_votes=100000, rating_source='imdb')
