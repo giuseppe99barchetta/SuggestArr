@@ -3,7 +3,7 @@ from flask import Blueprint, request, jsonify
 import requests
 from api_service.auth.middleware import require_role
 from api_service.config.config import (
-    load_env_vars, save_env_vars, clear_env_vars,
+    CONFIG_WRITE_LOCK, load_env_vars, save_env_vars, clear_env_vars,
     get_config_section, save_config_section, INTEGRATION_TO_FLAT,
     is_setup_complete
 )
@@ -307,17 +307,18 @@ def complete_setup():
     Mark setup as completed.
     """
     try:
-        config = load_env_vars()
+        with CONFIG_WRITE_LOCK:
+            config = load_env_vars()
 
-        # Verify setup is actually complete before marking
-        if not is_setup_complete(config):
-            return jsonify({
-                'message': 'Cannot complete setup: Essential configuration is missing',
-                'status': 'error'
-            }), 400
+            # Verify setup is actually complete before marking
+            if not is_setup_complete(config):
+                return jsonify({
+                    'message': 'Cannot complete setup: Essential configuration is missing',
+                    'status': 'error'
+                }), 400
 
-        config['SETUP_COMPLETED'] = True
-        save_env_vars(config)
+            config['SETUP_COMPLETED'] = True
+            save_env_vars(config)
 
         return jsonify({
             'message': 'Setup marked as completed successfully!',

@@ -1,4 +1,7 @@
+import errno
 import os
+import shutil
+import tempfile
 import yaml
 import json
 import uuid
@@ -29,13 +32,59 @@ INTEGRATION_TO_FLAT: dict = {
 
 _CONFIG_CACHE_LOCK = threading.Lock()
 _CONFIG_CACHE: dict | None = None
+_CONFIG_GENERATION = 0  # bumped by every invalidation, so a slow load cannot cache what it read before a save
+# Held across every read-modify-write of config.yaml: requests run concurrently.
+CONFIG_WRITE_LOCK = threading.RLock()
 
 
 def invalidate_config_cache():
     """Clear in-memory runtime config cache."""
-    global _CONFIG_CACHE
+    global _CONFIG_CACHE, _CONFIG_GENERATION
     with _CONFIG_CACHE_LOCK:
         _CONFIG_CACHE = None
+        _CONFIG_GENERATION += 1
+
+
+def _cache_config(config: dict, generation: int):
+    """Cache a loaded config, unless the configuration was invalidated while it was being read.
+
+    Args:
+        config: The resolved configuration.
+        generation: ``_CONFIG_GENERATION`` when the load started.
+    """
+    global _CONFIG_CACHE
+    with _CONFIG_CACHE_LOCK:
+        if generation == _CONFIG_GENERATION:
+            _CONFIG_CACHE = copy.deepcopy(config)
+
+
+def replace_config_file(write):
+    """Replace config.yaml in one step: readers see the old or the new file, never half of one.
+
+    Args:
+        write: Callable that writes the new content to the text stream it is given.
+    """
+    target = os.path.realpath(CONFIG_PATH)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=os.path.dirname(target), prefix='.config-', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            write(stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if os.path.exists(target):
+            shutil.copymode(target, temporary)
+        else:
+            os.chmod(temporary, 0o644)
+        try:
+            os.replace(temporary, target)
+        except OSError as exc:
+            if exc.errno != errno.EBUSY:
+                raise
+            shutil.copyfile(temporary, target)  # config.yaml is itself a bind mount and cannot be replaced
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
 
 
 def merge_db_integrations_into_flat(flat: dict, integrations: dict | None = None) -> dict:
@@ -113,12 +162,10 @@ def load_env_vars(force_reload: bool = False):
 
     The merged result is cached in memory and invalidated by config/DB writes.
     """
-    global _CONFIG_CACHE
-
-    if not force_reload:
-        with _CONFIG_CACHE_LOCK:
-            if _CONFIG_CACHE is not None:
-                return copy.deepcopy(_CONFIG_CACHE)
+    with _CONFIG_CACHE_LOCK:
+        if not force_reload and _CONFIG_CACHE is not None:
+            return copy.deepcopy(_CONFIG_CACHE)
+        generation = _CONFIG_GENERATION
 
     if not os.path.exists(CONFIG_PATH):
         # We only try to create the default config if the directory exists,
@@ -132,14 +179,13 @@ def load_env_vars(force_reload: bool = False):
             # Simple check to avoid write-spam if multiple threads hit this simultaneously
             if not os.path.exists(CONFIG_PATH):
                 logger.warning(f"{CONFIG_PATH} not found. Creating a new one with default values.")
-                with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
-                    yaml.safe_dump({k: v for k, v in defaults.items() if v not in [None, '']}, f)
+                stored = {k: v for k, v in defaults.items() if v not in [None, '']}
+                replace_config_file(lambda f: yaml.safe_dump(stored, f))
         except Exception as e:
             logger.error(f"Failed to create default config file: {e}")
         resolved_config = merge_db_integrations_into_flat(defaults)
-        with _CONFIG_CACHE_LOCK:
-            _CONFIG_CACHE = copy.deepcopy(resolved_config)
-        return copy.deepcopy(resolved_config)
+        _cache_config(resolved_config, generation)
+        return resolved_config
 
     with open(CONFIG_PATH, 'r', encoding='utf-8') as file:
         config_data = yaml.safe_load(file) or {}
@@ -152,9 +198,8 @@ def load_env_vars(force_reload: bool = False):
         # Configs created before the setup flag existed are complete when their required values are.
         if 'SETUP_COMPLETED' not in config_data:
             resolved_config['SETUP_COMPLETED'] = is_setup_complete(resolved_config)
-        with _CONFIG_CACHE_LOCK:
-            _CONFIG_CACHE = copy.deepcopy(resolved_config)
-        return copy.deepcopy(resolved_config)
+        _cache_config(resolved_config, generation)
+        return resolved_config
 
 
 def get_default_values():
@@ -488,17 +533,10 @@ def save_env_vars(config_data):
             }.items() if value not in [None, ''] or key in ('AUTH_TRUSTED_CIDRS', 'AUTH_TRUSTED_PROXY_CIDRS')
         }
 
-        # Create config.yaml file if it does not exist
-        if not os.path.exists(CONFIG_PATH):
-            os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
-            logger.info(f'Creating new file for config at {CONFIG_PATH}')
-            open(CONFIG_PATH, 'w').close()  # Create an empty file
-
-        # Write environment variables to the config.yaml file
-        with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
-            yaml.safe_dump(env_vars, f)
-            logger.debug(f"Environment variables saved; total keys: {len(env_vars)}")
-        invalidate_config_cache()
+        with CONFIG_WRITE_LOCK:
+            replace_config_file(lambda f: yaml.safe_dump(env_vars, f))
+            invalidate_config_cache()
+        logger.debug(f"Environment variables saved; total keys: {len(env_vars)}")
 
     except Exception as e:
         logger.error(f"Error saving environment variables: {e}")
@@ -522,14 +560,13 @@ def clear_env_vars():
 def save_session_token(token):
     """Save session token of Seer client."""
     logger.debug("Saving session token")
-    with open(CONFIG_PATH, 'r+', encoding='utf-8') as file:
-        config_data = yaml.safe_load(file) or {}
+    with CONFIG_WRITE_LOCK:
+        with open(CONFIG_PATH, 'r', encoding='utf-8') as file:
+            config_data = yaml.safe_load(file) or {}
         config_data['SEER_SESSION_TOKEN'] = token
-        file.seek(0)
-        yaml.dump(config_data, file)
-        file.truncate()
-        logger.debug("Session token saved successfully")
-    invalidate_config_cache()
+        replace_config_file(lambda f: yaml.safe_dump(config_data, f))
+        invalidate_config_cache()
+    logger.debug("Session token saved successfully")
 
 def get_config_sections():
     """
@@ -605,23 +642,24 @@ def save_config_section(section_name, section_data):
     if section_name not in sections:
         raise ValueError(f"Unknown configuration section: {section_name}")
 
-    # Load current configuration
-    current_config = load_env_vars()
+    with CONFIG_WRITE_LOCK:
+        # Load current configuration
+        current_config = load_env_vars()
 
-    # Update only the section-specific keys
-    section_keys = sections[section_name]
-    for key in section_keys:
-        if key in section_data:
-            current_config[key] = section_data[key]
+        # Update only the section-specific keys
+        section_keys = sections[section_name]
+        for key in section_keys:
+            if key in section_data:
+                current_config[key] = section_data[key]
 
-    # Special handling for setup completion
-    if section_name in ['services', 'database']:
-        # Check if essential setup is completed
-        if is_setup_complete(current_config):
-            current_config['SETUP_COMPLETED'] = True
+        # Special handling for setup completion
+        if section_name in ['services', 'database']:
+            # Check if essential setup is completed
+            if is_setup_complete(current_config):
+                current_config['SETUP_COMPLETED'] = True
 
-    # Save the updated configuration
-    save_env_vars(current_config)
+        # Save the updated configuration
+        save_env_vars(current_config)
 
 _DB_TYPE_ALIASES = {'mariadb': 'mysql', 'postgresql': 'postgres', 'pg': 'postgres'}
 
