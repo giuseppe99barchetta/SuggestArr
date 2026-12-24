@@ -947,6 +947,20 @@ class TestSubmitQueuedRequest(unittest.IsolatedAsyncioTestCase):
         base.update(extra)
         return base
 
+    async def test_a_title_seer_already_has_counts_as_delivered(self):
+        """A lost answer or a request made in Seer itself gives a 409: retrying can never succeed."""
+        client = _make_client(seer_user_name=None, seer_password=None)
+        conflict = _mock_response(409, {'message': 'Request for this media already exists.'})
+        with patch.object(client, '_get_session', AsyncMock(return_value=_mock_session(conflict))), \
+             patch('api_service.services.seer.seer_client.asyncio.sleep', AsyncMock()):
+            self.assertIs(await client.submit_queued_request(self._valid_payload()), True)
+
+    async def test_a_stale_conflict_does_not_hide_a_later_rejection(self):
+        client = _make_client(seer_user_name=None, seer_password=None)
+        client._last_status, client._last_error = 409, 'already exists'
+        with patch.object(client, '_make_request', AsyncMock(return_value=None)):
+            self.assertFalse(await client.submit_queued_request(self._valid_payload()))
+
     async def test_explicit_mapped_user_uses_api_key_without_local_login(self):
         client = _make_client(session_token='technical-cookie')
         payload = self._valid_payload(userId=5, _seer_identity_mode='matching_user')

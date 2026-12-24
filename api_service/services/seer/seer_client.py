@@ -619,6 +619,10 @@ class SeerClient(BaseHTTPClient):
             self.logger.info("Enqueued %s tmdb:%s for Seer delivery.", media_type, tmdb_id)
         return enqueued
 
+    def _already_in_seer(self):
+        """Whether Seer's last answer was a duplicate: 409 "Request for this media already exists"."""
+        return self._last_status == 409 or 'already exists' in (self._last_error or '').lower()
+
     async def submit_queued_request(self, payload: dict):
         """Perform the actual HTTP submission to Seer for a single queue row.
 
@@ -628,7 +632,8 @@ class SeerClient(BaseHTTPClient):
         absent or ``None``.
 
         :param payload: The JSON-decoded payload stored in pending_requests.
-        :return: The Seer response on success, False when Seer rejected the request.
+        :return: The Seer response on success, True when Seer already has the request (HTTP 409),
+            False when Seer rejected it.
         :raises BackendUnavailableError: When Seer could not be reached or answered 502/503/504.
         """
         self._transport_failed = False
@@ -687,6 +692,7 @@ class SeerClient(BaseHTTPClient):
                 )
                 return False
 
+        self._last_status = self._last_error = None
         try:
             # Act as the mapped user via X-Api-User: a body userId under the admin key
             # makes Seer apply the admin's auto-approve permission (issue #535).
@@ -705,6 +711,10 @@ class SeerClient(BaseHTTPClient):
         if response and 'error' not in response:
             self.logger.debug("Seer submission successful: %s", response)
             return response
+        if self._already_in_seer():
+            # Requested in Seer itself, or by an earlier attempt whose answer was lost: a retry cannot succeed.
+            self.logger.info("%s tmdb:%s is already requested in Seer.", media_type, media_id)
+            return True
 
         if self._transport_failed:
             raise BackendUnavailableError("Seer is unreachable or answered 502/503/504", "Seer")
@@ -749,8 +759,7 @@ class SeerClient(BaseHTTPClient):
             return False
         if response and 'error' not in response:
             return True
-        # Seer answers a duplicate with 409 ("Request for this media already exists").
-        if self._last_status == 409 or 'already exists' in (self._last_error or '').lower():
+        if self._already_in_seer():
             return True
         if self._transport_failed:
             raise BackendUnavailableError("Seer is unreachable or answered 502/503/504", "Seer")
