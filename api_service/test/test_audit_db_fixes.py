@@ -157,6 +157,6 @@ def test_runs_cut_off_by_a_restart_are_closed(db):
 
     by_id = {row['id']: row for row in repository.get_job_history(job)}
     for exec_id in (running, queued):
-        assert by_id[exec_id]['status'] == 'failed' and by_id[exec_id]['finished_at']
+        assert by_id[exec_id]['status'] == 'failed' and by_id[exec_id]['finished_at'] is None
         assert 'restart' in by_id[exec_id]['error_message']
     assert _count(db, "SELECT COUNT(*) FROM job_execution_history WHERE status = 'completed'") == 1

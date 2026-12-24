@@ -590,15 +590,17 @@ class JobRepository:
     def fail_interrupted_executions(self) -> int:
         """Close every run still open, at start-up: runs live in the server process, so none survived.
 
+        ``finished_at`` stays empty: when they stopped is unknown, and it can be months ago after an upgrade.
+
         Returns:
             Number of history rows closed.
         """
         query = self._placeholders(
-            "UPDATE job_execution_history SET finished_at = ?, status = 'failed', error_message = ? "
+            "UPDATE job_execution_history SET status = 'failed', error_message = ? "
             "WHERE status IN ('running', 'queued')")
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(query, (datetime.now().isoformat(), 'Interrupted by a restart.'))
+            cursor.execute(query, ('Interrupted by a restart.',))
             closed = cursor.rowcount
             conn.commit()
         return closed
