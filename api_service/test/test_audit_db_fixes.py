@@ -143,3 +143,20 @@ def test_cascading_delete_refuses_instead_of_orphaning_children(db):
 
     assert db.get_auth_user_by_id(user_id) is not None
     assert _count(db, "SELECT COUNT(*) FROM refresh_tokens WHERE user_id = ?", (user_id,)) == 1
+
+
+def test_runs_cut_off_by_a_restart_are_closed(db):
+    """Runs live in this process: any row still open at start-up was interrupted and must not look active."""
+    job = _job(db, 1, "Cut off")
+    _run(db, job, "2026-01-01T10:00:00")
+    repository = JobRepository()
+    running = repository.log_execution_start(job)
+    queued = repository.create_queued_execution(job, 'manual')
+
+    assert repository.fail_interrupted_executions() == 2
+
+    by_id = {row['id']: row for row in repository.get_job_history(job)}
+    for exec_id in (running, queued):
+        assert by_id[exec_id]['status'] == 'failed' and by_id[exec_id]['finished_at']
+        assert 'restart' in by_id[exec_id]['error_message']
+    assert _count(db, "SELECT COUNT(*) FROM job_execution_history WHERE status = 'completed'") == 1

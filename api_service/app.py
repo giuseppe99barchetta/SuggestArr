@@ -301,6 +301,10 @@ def _start_background_services():
         job_manager.set_job_executor(execute_recommendation_job, job_type='recommendation')
         job_manager.set_job_executor(execute_trakt_recommendations_job, job_type='trakt_recommendations')
         job_manager.set_job_executor(execute_list_import_job, job_type='list_import')
+        # Before the scheduler starts, so a run of this process is never closed by mistake.
+        interrupted = job_manager.repository.fail_interrupted_executions()
+        if interrupted:
+            logger.warning("Closed %s job run(s) interrupted by the last restart", interrupted)
         job_manager.start()
         job_manager.sync_jobs_from_db()
 

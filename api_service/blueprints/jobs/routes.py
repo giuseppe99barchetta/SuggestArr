@@ -1110,20 +1110,22 @@ def run_all_jobs():
             return jsonify({'status': 'busy', 'message': 'A force run is already in progress.'}), 409
         _run_all_running = True
 
-    repository = JobRepository()
-    jobs = [j for j in repository.get_all_jobs() if j.get('enabled', True)]
+    started = False
+    try:
+        jobs = [j for j in JobRepository().get_all_jobs() if j.get('enabled', True)]
+        if not jobs:
+            return jsonify({'status': 'error', 'message': 'No enabled jobs found.'}), 404
 
-    if not jobs:
-        with _run_all_lock:
-            _run_all_running = False
-        return jsonify({'status': 'error', 'message': 'No enabled jobs found.'}), 404
-
-    manager = get_job_manager()
-    # Snapshot at request time of the jobs already running; each job is still reserved when its turn comes,
-    # so one that finishes meanwhile may run and one that starts meanwhile is skipped.
-    busy_jobs = [j['id'] for j in jobs if manager.is_running(j['id'])]
-    thread = threading.Thread(target=_run_all_jobs_in_background, kwargs={'force': _wants_force()}, daemon=True)
-    thread.start()
+        manager = get_job_manager()
+        # Snapshot at request time of the jobs already running; each job is still reserved when its turn comes,
+        # so one that finishes meanwhile may run and one that starts meanwhile is skipped.
+        busy_jobs = [j['id'] for j in jobs if manager.is_running(j['id'])]
+        threading.Thread(target=_run_all_jobs_in_background, kwargs={'force': _wants_force()}, daemon=True).start()
+        started = True
+    finally:
+        if not started:  # the thread resets the flag once it runs
+            with _run_all_lock:
+                _run_all_running = False
 
     return jsonify({
         'status': 'success',

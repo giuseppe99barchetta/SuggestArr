@@ -587,6 +587,22 @@ class JobRepository:
             cursor.execute(query, (datetime.now().isoformat(), status, error_message, exec_id))
             conn.commit()
 
+    def fail_interrupted_executions(self) -> int:
+        """Close every run still open, at start-up: runs live in the server process, so none survived.
+
+        Returns:
+            Number of history rows closed.
+        """
+        query = self._placeholders(
+            "UPDATE job_execution_history SET finished_at = ?, status = 'failed', error_message = ? "
+            "WHERE status IN ('running', 'queued')")
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, (datetime.now().isoformat(), 'Interrupted by a restart.'))
+            closed = cursor.rowcount
+            conn.commit()
+        return closed
+
     def get_job_history(self, job_id: int, limit: int = 50) -> List[Dict[str, Any]]:
         """
         Retrieve execution history for a specific job.
