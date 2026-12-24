@@ -1,4 +1,5 @@
 """config.yaml must never be seen half written, nor lose an update made at the same time."""
+import errno
 import threading
 from unittest.mock import patch
 
@@ -98,3 +99,11 @@ def test_a_save_keeps_the_file_permissions(config_path):
     config_path.chmod(0o640)
     config_module.save_session_token('token')
     assert config_path.stat().st_mode & 0o777 == 0o640
+
+
+def test_a_bind_mounted_config_file_is_still_saved(config_path):
+    """Docker users may mount config.yaml itself: such a file cannot be renamed over."""
+    with patch.object(config_module.os, 'replace', side_effect=OSError(errno.EBUSY, 'busy')):
+        config_module.replace_config_file(lambda stream: stream.write('DB_TYPE: mysql\n'))
+    assert config_path.read_text() == 'DB_TYPE: mysql\n'
+    assert [p.name for p in config_path.parent.iterdir()] == ['config.yaml']
