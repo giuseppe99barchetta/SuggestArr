@@ -61,7 +61,7 @@ class PlexHandler(BaseMediaHandler):
     
     def _populate_existing_content_sets(self):
         """Extract existing content from Plex client."""
-        if self.plex_client.existing_content:
+        if self._excludes_downloaded() and self.plex_client.existing_content:
             for media_type, items in self.plex_client.existing_content.items():
                 normalized_ids = set()
                 for item in items:
@@ -315,7 +315,8 @@ class PlexHandler(BaseMediaHandler):
                 self._dry_run_processed_ids.add(dry_run_key)
 
                 already_requested = await self.seer_client.check_already_requested(media_id, media_type)
-                already_downloaded = await self.seer_client.check_already_downloaded(media_id, media_type, self.existing_content_sets)
+                # The same check as the real run, so the preview also skips watched titles.
+                already_downloaded = str(media_id) in self.existing_content_sets.get(media_type, set())
                 excluded_by_discovery = (
                     self.honor_seer_discovery
                     and f"{media_type}:{media_id}" in self.seer_discovered_ids

@@ -520,6 +520,13 @@ class BaseMediaHandler(ABC):
             "source_origin": seed.get("source_origin"),
         }
 
+    def _excludes_downloaded(self):
+        """Whether this run skips titles already in the library ("Exclude downloaded").
+
+        Without a request client there is no per-run choice, so the library is excluded.
+        """
+        return getattr(self.seer_client, 'exclude_downloaded', True)
+
     @abstractmethod
     def _populate_existing_content_sets(self):
         """

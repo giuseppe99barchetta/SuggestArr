@@ -51,7 +51,7 @@ class JellyfinHandler(BaseMediaHandler):
     
     def _populate_existing_content_sets(self):
         """Extract existing content from Jellyfin client."""
-        if self.jellyfin_client.existing_content:
+        if self._excludes_downloaded() and self.jellyfin_client.existing_content:
             for media_type, items in self.jellyfin_client.existing_content.items():
                 self.existing_content_sets[media_type] = {
                     str(item.get('tmdb_id')) for item in items if item.get('tmdb_id')
@@ -283,7 +283,8 @@ class JellyfinHandler(BaseMediaHandler):
                 media_title = media.get('title') or media.get('name') or 'Unknown'
 
                 already_requested = await self.seer_client.check_already_requested(media_id, media_type)
-                already_downloaded = await self.seer_client.check_already_downloaded(media_id, media_type, self.existing_content_sets)
+                # The same check as the real run, so the preview also skips watched titles.
+                already_downloaded = str(media_id) in self.existing_content_sets.get(media_type, set())
                 excluded_by_discovery = (
                     self.honor_seer_discovery
                     and f"{media_type}:{media_id}" in self.seer_discovered_ids
