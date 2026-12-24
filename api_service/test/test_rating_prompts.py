@@ -382,15 +382,40 @@ def test_the_strictest_outbound_policy_wins_for_a_shared_bot(db, tg):
 
 # ── settings, schema ───────────────────────────────────────────────────────
 
-def _client(db, user_id='2'):
+def _client(db, user_id='2', role='user'):
     app = Flask(__name__)
 
     @app.before_request
     def _user():
-        g.current_user = {'id': user_id, 'role': 'user'}
+        g.current_user = {'id': user_id, 'role': role}
 
     app.register_blueprint(routes.users_bp, url_prefix='/api/users')
     return app.test_client(), patch.object(routes, 'DatabaseManager', return_value=db)
+
+
+def test_pausing_availability_keeps_telegram_rating_prompts_and_their_buttons_working(db, tg):
+    me = _setup(db, tg, user_id=1)
+    _play(db, me, 1, 14)
+    _run_prompts()
+    [first_prompt] = tg.of('sendMessage')
+
+    client, db_patch = _client(db, user_id='1', role='admin')
+    with db_patch:
+        paused = client.put('/api/users/me/notifications', json={
+            'format': 'telegram', 'url': f'{tg.base}/sendMessage?chat_id=555', 'availability_enabled': False,
+        })
+        assert paused.status_code == 200
+        settings = client.get('/api/users/me/rating-prompts').get_json()
+        assert settings['available'] is True and settings['enabled'] is True
+
+    _play(db, me, 2, 13)
+    _run_prompts()
+    assert [body['text'] for body in tg.of('sendMessage')] == [
+        'What did you think of Title 1 (2020)?', 'What did you think of Title 2 (2020)?',
+    ]
+    tg.updates = [_tap(first_prompt, 8)]
+    job.run_rating_answers()
+    assert _rating(db, me, 1) == 8
 
 
 def test_settings_are_validated_saved_and_cleared_with_the_destination(db, tg):

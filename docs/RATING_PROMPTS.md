@@ -2,7 +2,13 @@
 
 SuggestArr can message you on **Telegram** or **Discord** a while after you finish a title and ask how you liked it, with buttons **1 to 10**. One tap saves the rating, the same rating you can edit in **Profile → Recommendation history**, so recommendations learn from it.
 
-## Set up
+## Keep only rating prompts
+
+In **Profile → Notifications**, uncheck **Notify me when a request is ready to watch** and select **Save**. Leave **Ask me to rate what I watched** on under **Rate what you watch**. You can still answer earlier prompts and use **Send test**.
+
+Keep your Telegram destination saved. **Remove destination** also turns off Telegram rating prompts and invalidates their buttons. Discord rating prompts use a separate bot.
+
+## Set up Telegram
 
 1. Create a Telegram bot with @BotFather and **use it only for SuggestArr** (see limits below).
 2. Open a private chat with the bot and send it a message. Find your numeric chat id (for example with @userinfobot).

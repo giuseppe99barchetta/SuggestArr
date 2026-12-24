@@ -86,12 +86,46 @@ def test_a_user_sets_tests_reads_and_removes_their_destination(db):
         saved = client.put("/api/users/me/notifications", json={"format": "ntfy", "url": " https://ntfy.sh/ann "})
         tested = client.post("/api/users/me/notifications/test")
         read = client.get("/api/users/me/notifications").get_json()
+        paused = client.put("/api/users/me/notifications", json={**read, "availability_enabled": False})
         removed = client.delete("/api/users/me/notifications")
         after = client.get("/api/users/me/notifications").get_json()
     assert saved.status_code == 200 and tested.status_code == 202
-    assert read == {"format": "ntfy", "url": "https://ntfy.sh/ann"}
-    assert removed.status_code == 204 and after == {"format": None, "url": None}
+    assert saved.get_json() == read == {"format": "ntfy", "url": "https://ntfy.sh/ann", "availability_enabled": True}
+    assert paused.status_code == 200 and paused.get_json()["availability_enabled"] is False
+    assert removed.status_code == 204 and after == {"format": None, "url": None, "availability_enabled": True}
     assert _deliveries(db)[0][2]["message"] == "SuggestArr: notifications for your requests are working."
+
+
+def test_availability_can_be_paused_per_user_while_destination_tests_still_work(db):
+    db.enqueue_request("438631", "movie", None, {}, status="submitted", owner_id=3)
+    db.save_request("movie", "438631", DISCOVER_SOURCE, user_id="jf-ann")
+    db.create_user_media_profile(2, "jellyfin", "jf-ann", "ann", verified=True)
+    # Bob's destination predates the availability preference.
+    with db.get_connection() as conn:
+        conn.execute("UPDATE auth_users SET notify_config=? WHERE id=3",
+                     (json.dumps({"format": "ntfy", "url": "https://ntfy.sh/bob"}),))
+        conn.commit()
+
+    client, db_patch = _client(db, {"id": "2", "role": "user"})
+    destination = {"format": "ntfy", "url": "https://ntfy.sh/ann"}
+    paused = {**destination, "availability_enabled": False}
+    env = {"SELECTED_SERVICE": "jellyfin"}
+    with db_patch, patch.object(routes, "validate_url"):
+        saved = client.put("/api/users/me/notifications", json=paused)
+        assert saved.status_code == 200 and saved.get_json() == paused
+        legacy_save = client.put("/api/users/me/notifications", json=destination)
+        assert legacy_save.status_code == 200 and legacy_save.get_json() == paused
+        assert client.get("/api/users/me/notifications").get_json() == paused
+
+        assert notify_owners(db, env, "movie", "438631") == 1
+        assert [hook for hook, _, _ in _deliveries(db)] == ["user:3"]
+        assert client.post("/api/users/me/notifications/test").status_code == 202
+        assert [hook for hook, _, _ in _deliveries(db)] == ["user:3", "user:2"]
+
+        resumed = client.put("/api/users/me/notifications", json={**destination, "availability_enabled": True})
+        assert resumed.status_code == 200 and resumed.get_json()["availability_enabled"] is True
+        assert notify_owners(db, env, "movie", "438631") == 2
+        assert {hook for hook, _, _ in _deliveries(db)[2:]} == {"user:2", "user:3"}
 
 
 @pytest.mark.parametrize("user, status", [({"id": "2", "role": "user"}, 400), ({"id": "1", "role": "admin"}, 200)])
@@ -112,6 +146,16 @@ def test_invalid_destinations_are_explained(db, payload, message):
     with db_patch, patch.object(routes, "validate_url"):
         response = client.put("/api/users/me/notifications", json=payload)
     assert response.status_code == 400 and message in response.get_json()["error"]
+
+
+@pytest.mark.parametrize("value", ["false", 0, None])
+def test_availability_preference_requires_a_boolean(db, value):
+    client, db_patch = _client(db, {"id": "2", "role": "user"})
+    with db_patch, patch.object(routes, "validate_url"):
+        response = client.put("/api/users/me/notifications", json={
+            "format": "ntfy", "url": "https://ntfy.sh/ann", "availability_enabled": value,
+        })
+    assert response.status_code == 400 and "availability_enabled" in response.get_json()["error"]
 
 
 def test_the_administrators_allowlist_also_binds_personal_destinations(db):

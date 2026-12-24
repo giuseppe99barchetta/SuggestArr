@@ -510,11 +510,11 @@ test("Home lists titles ready to watch, with a play link and a filtered See all"
   await expect.poll(() => progressSeen.filter(value => value === "available").length).toBeGreaterThan(1);
 });
 
-test("a user sets, tests and turns off their personal notifications", async ({ page }) => {
+async function mockPersonalNotifications(page, initial = null) {
   await mockApi(page);
   const cors = { "access-control-allow-origin": "http://127.0.0.1:5173", "access-control-allow-credentials": "true" };
   const calls = [];
-  let saved = null;
+  let saved = initial;
   await page.route("http://localhost:5000/api/users/me/notifications**", route => {
     const request = route.request();
     calls.push(`${request.method()} ${new URL(request.url()).pathname}`);
@@ -527,12 +527,24 @@ test("a user sets, tests and turns off their personal notifications", async ({ p
     }
     if (request.method() === "DELETE") { saved = null; return route.fulfill({ status: 204, headers: cors }); }
     if (request.method() === "POST") return reply(202, { queued: true });
-    return reply(200, saved || { format: null, url: null });
+    return reply(200, saved || { format: null, url: null, availability_enabled: true });
+  });
+  await page.route("http://localhost:5000/api/users/me/rating-prompts", route => {
+    calls.push(`${route.request().method()} /api/users/me/rating-prompts`);
+    const available = saved?.format === "telegram";
+    return route.fulfill({ headers: cors, json: {
+      enabled: available, available, delay_hours: 12, channel: "telegram",
+      discord: { public_key: "", user_id: "", has_token: false },
+    } });
   });
   await signIn(page);
   await page.getByRole("link", { name: "Profile", exact: true }).first().click();
-
   const card = page.locator("form", { has: page.getByRole("radiogroup", { name: "Service" }) });
+  return { card, calls, getSaved: () => saved };
+}
+
+test("a user sets, tests and removes their personal notification destination", async ({ page }) => {
+  const { card, calls, getSaved } = await mockPersonalNotifications(page);
   await card.getByRole("radio", { name: "ntfy" }).check({ force: true });
   await card.getByRole("textbox", { name: /Topic URL/ }).fill("http://192.168.1.5/me");
   await card.getByRole("button", { name: "Save" }).click();
@@ -541,14 +553,40 @@ test("a user sets, tests and turns off their personal notifications", async ({ p
   await card.getByRole("textbox", { name: /Topic URL/ }).fill("https://ntfy.sh/giuseppe");
   await card.getByRole("button", { name: "Save" }).click();
   await expect(card.getByRole("status")).toContainText("Saved");
-  await expect.poll(() => saved).toEqual({ format: "ntfy", url: "https://ntfy.sh/giuseppe" });
+  expect(getSaved()).toEqual({ format: "ntfy", url: "https://ntfy.sh/giuseppe", availability_enabled: true });
 
   await card.getByRole("button", { name: "Send test" }).click();
   await expect(card.getByRole("status")).toContainText("Test sent");
-  await card.getByRole("button", { name: "Turn off" }).click();
-  await expect(card.getByRole("status")).toContainText("turned off");
+  await card.getByRole("button", { name: "Remove destination" }).click();
+  await expect(card.getByRole("status")).toContainText("Destination removed");
   await expect(card.getByRole("button", { name: "Send test" })).toHaveCount(0);
   await expect.poll(() => calls).toContain("POST /api/users/me/notifications/test");
+});
+
+test("a user can disable availability messages and keep their Telegram rating prompts", async ({ page }) => {
+  const url = "https://api.telegram.org/bot123:test-only/sendMessage?chat_id=12345";
+  const { card, calls, getSaved } = await mockPersonalNotifications(page, { format: "telegram", url });
+  const telegramDestination = card.getByRole("textbox", { name: /Bot sendMessage URL/ });
+  const availability = card.getByRole("checkbox", { name: "Notify me when a request is ready to watch" });
+  const ratingPrompts = page.getByRole("checkbox", { name: "Ask me to rate what I watched" });
+  await expect(telegramDestination).toHaveValue(url);
+  await expect(ratingPrompts).toBeChecked();
+  await expect(availability).toBeChecked();
+  await availability.uncheck();
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card.getByRole("status")).toContainText("Saved");
+  expect(getSaved()).toEqual({ format: "telegram", url, availability_enabled: false });
+
+  await page.reload();
+  await expect(telegramDestination).toHaveValue(url);
+  await expect(availability).not.toBeChecked();
+  await expect(ratingPrompts).toBeChecked();
+  expect(calls).not.toContain("PUT /api/users/me/rating-prompts");
+  expect(calls).not.toContain("DELETE /api/users/me/notifications");
+
+  await card.getByRole("button", { name: "Send test" }).click();
+  await expect(card.getByRole("status")).toContainText("Test sent");
+  expect(calls).toContain("POST /api/users/me/notifications/test");
 });
 
 test("a long Ready to watch row pages by whole cards with arrows instead of a scrollbar", async ({ page }, testInfo) => {

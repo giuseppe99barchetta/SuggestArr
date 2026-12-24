@@ -449,24 +449,35 @@ def admin_link_provider(user_id: int, provider: str):
 _PERSONAL_FORMATS = ('discord', 'telegram', 'ntfy')
 
 
+def _public_personal_notification(config):
+    """Return the user's settings, defaulting to alerts on for older destinations."""
+    return {
+        'format': config.get('format'),
+        'url': config.get('url'),
+        'availability_enabled': config.get('availability_enabled') is not False,
+    }
+
+
 @users_bp.route('/me/notifications', methods=['GET'])
 def get_my_notifications():
     """
-    Return the current user's own notification destination.
+    Return the current user's notification destination and availability preference.
 
-    Response (200): { format, url } or { format: null, url: null } when unset.
+    Response (200): { format, url, availability_enabled }. Format and URL are null when unset.
+    Availability notifications are enabled by default.
     """
     config = DatabaseManager().get_personal_notification(_current_user_id()) or {}
-    return jsonify({'format': config.get('format'), 'url': config.get('url')}), 200
+    return jsonify(_public_personal_notification(config)), 200
 
 
 @users_bp.route('/me/notifications', methods=['PUT'])
 @limiter.limit('20 per minute')
 def set_my_notifications():
     """
-    Set where the current user is told that their requests are ready to watch.
+    Save the destination and whether to send notifications when requests are ready to watch.
 
-    Request JSON: { format: 'discord'|'telegram'|'ntfy', url: str }
+    Request JSON: { format: 'discord'|'telegram'|'ntfy', url: str, availability_enabled?: bool }
+    Omitting availability_enabled keeps the saved preference.
 
     The same checks as shared webhooks apply (SSRF guard, the administrator's
     destination allowlist); private-network addresses are accepted only from
@@ -474,6 +485,8 @@ def set_my_notifications():
     internal services.
     """
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     fmt, url = data.get('format'), data.get('url')
     if fmt not in _PERSONAL_FORMATS:
         return jsonify({'error': f"format must be one of {', '.join(_PERSONAL_FORMATS)}"}), 400
@@ -481,6 +494,12 @@ def set_my_notifications():
         return jsonify({'error': 'url is required (at most 500 characters)'}), 400
     url = url.strip()
     is_admin = g.current_user.get('role') == 'admin'
+    config = {'format': fmt, 'url': url, 'allow_private': is_admin}
+    if 'availability_enabled' in data:
+        enabled = data['availability_enabled']
+        if not isinstance(enabled, bool):
+            return jsonify({'error': 'availability_enabled must be true or false'}), 400
+        config['availability_enabled'] = enabled
     try:
         validate_url(url, allow_private=is_admin)
     except ValueError as exc:
@@ -491,8 +510,10 @@ def set_my_notifications():
     db = DatabaseManager()
     if not db.is_webhook_destination_allowed(url):
         return jsonify({'error': "This destination is not in the administrator's webhook allowlist."}), 400
-    db.set_personal_notification(_current_user_id(), {'format': fmt, 'url': url, 'allow_private': is_admin})
-    return jsonify({'format': fmt, 'url': url}), 200
+    saved = db.set_personal_notification(_current_user_id(), config)
+    if saved is None:
+        return jsonify({'error': 'User not found'}), 404
+    return jsonify(_public_personal_notification(saved)), 200
 
 
 @users_bp.route('/me/notifications', methods=['DELETE'])
