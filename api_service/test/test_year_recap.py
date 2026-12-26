@@ -35,6 +35,15 @@ def test_calendar_counts_metadata_genres_and_cleanup(db):
     assert yearly(db, year=2025)['requested']['total'] == 2
 
 
+def test_genres_are_read_as_save_metadata_stores_them(db):
+    seed(db, 3)
+    for tmdb_id, media_type, genre_ids in (('0', 'movie', [878, 18]), ('1', 'tv', [18]), ('2', 'movie', [])):
+        db.save_metadata({'id': tmdb_id, 'title': tmdb_id, 'genre_ids': genre_ids}, media_type)
+    data = yearly(db)
+    assert data['genres'] == [{'label': 'Drama', 'percent': 67}, {'label': 'Science Fiction', 'percent': 33}]
+    assert data['genreCoverage'] == 2
+
+
 def test_utc_year_boundaries_and_future_records(db):
     seed(db, 4)
     with db.get_connection() as conn:
