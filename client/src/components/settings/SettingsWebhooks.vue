@@ -55,7 +55,7 @@
                 <tr v-for="delivery in deliveries" :key="delivery.id" class="border-t border-edge align-top">
                   <td class="px-5 py-3">
                     <span class="block font-mono text-xs text-ink">{{ delivery.event_type }}</span>
-                    <span class="mt-0.5 block text-xs text-ink-4">{{ webhookName(delivery) }}<template v-if="delivery.created_at"> · {{ delivery.created_at }}</template></span>
+                    <span class="mt-0.5 block text-xs text-ink-4">{{ webhookName(delivery) }}<template v-if="delivery.created_at"> · {{ formatDateTime(delivery.created_at) }}</template></span>
                   </td>
                   <td class="px-3 py-3">
                     <span class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold" :class="statusTone(delivery.status)">
@@ -172,6 +172,7 @@
 </template>
 
 <script>
+import { formatDateTime } from '@/utils/dateUtils.js';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import SectionCard from '@/components/ui/SectionCard.vue';
 import AppDialog from '@/components/ui/AppDialog.vue';
@@ -228,6 +229,7 @@ export default {
     },
   },
   methods: {
+    formatDateTime,
     async load() {
       this.loading = true;
       try {

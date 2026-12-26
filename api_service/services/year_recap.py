@@ -7,7 +7,9 @@ import threading
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
+from api_service.config.config import get_timezone
 from api_service.db.recap_repository import utc_datetime, watch_provider
+from api_service.db.year_recap_repository import year_bounds
 from api_service.services.http.base_client import BaseHTTPClient
 from api_service.services.plex.plex_client import normalize_guid_provider_id
 from api_service.utils.ssrf_guard import normalize_base_url
@@ -32,7 +34,7 @@ class YearWatchActivity(BaseHTTPClient):
             self.guard_outbound = True
             self.private_urls = self.allowed_urls = (url,)
             async with asyncio.timeout(25):
-                return await self._load(data, ids, url.rstrip('/'), token)
+                return await self._load(data, ids, url.rstrip('/'), token, get_timezone(env))
         except Exception as exc:
             # Credentials, server addresses and provider responses never enter API errors or logs;
             # only the failure type and HTTP status are logged to make the cause diagnosable.
@@ -139,10 +141,9 @@ class YearWatchActivity(BaseHTTPClient):
                     truncated = True
         return entries, truncated
 
-    async def _load(self, data, ids, url, token):
+    async def _load(self, data, ids, url, token, zone):
         plex = data['provider'] == 'plex'
-        start = datetime(data['year'], 1, 1, tzinfo=timezone.utc)
-        end = min(datetime(data['year'] + 1, 1, 1, tzinfo=timezone.utc), utc_datetime(data['generatedAt']))
+        start, end = year_bounds(data['year'], zone, utc_datetime(data['generatedAt']))
         entries, truncated = await self._scan(plex, ids, url, self._headers(plex, token), start, end,
                                               server=data['scope'] == 'server')
         movies, episodes, series, users = set(), set(), set(), set()

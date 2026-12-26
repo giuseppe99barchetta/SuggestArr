@@ -18,6 +18,6 @@
     </Maintainer>
     <Config Name="Web UI Port" Target="5000" Default="5000" Mode="tcp" Description="Host port for the SuggestArr Web UI. Change only this value to use another port." Type="Port" Display="always" Required="true" Mask="false">5000</Config>
     <Config Name="Config" Target="/app/config/config_files" Default="/mnt/user/appdata/suggestarr" Mode="rw" Description="Settings, SQLite database, secret key and logs. Back this folder up." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/suggestarr</Config>
-    <Config Name="TZ" Target="TZ" Default="Etc/UTC" Mode="" Description="Time zone used for job schedules, e.g. Europe/Rome." Type="Variable" Display="always" Required="false" Mask="false">Etc/UTC</Config>
+    <Config Name="TZ" Target="TZ" Default="Etc/UTC" Mode="" Description="Container timezone. Set the timezone for job schedules in SuggestArr under System → General → Timezone." Type="Variable" Display="always" Required="false" Mask="false">Etc/UTC</Config>
     <Config Name="LOG_LEVEL" Target="LOG_LEVEL" Default="info" Mode="" Description="debug, info, warning or error." Type="Variable" Display="advanced" Required="false" Mask="false">info</Config>
 </Container>

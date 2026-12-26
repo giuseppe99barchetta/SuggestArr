@@ -264,8 +264,17 @@ LLM_MODEL=gpt-4o-mini</code></pre>
       </AppDialog>
 
       <div v-if="section === 'system'" class="grid gap-5 lg:grid-cols-2">
-        <SectionCard icon="fas fa-bug" title="Debug &amp; appearance" description="Logs, diagnostics and backgrounds." class="lg:row-span-2 lg:grid lg:grid-rows-subgrid lg:gap-y-0">
+        <SectionCard icon="fas fa-sliders-h" title="General" description="Time, diagnostics and appearance." class="lg:row-span-2 lg:grid lg:grid-rows-subgrid lg:gap-y-0">
           <div class="flex flex-col gap-4">
+            <div class="ui-label">
+              <label for="timezone">Timezone</label>
+              <select v-if="timeZoneOptions.length" id="timezone" v-model="localConfig.TIMEZONE" class="ui-input" :disabled="isLoading" aria-describedby="timezone-hint">
+                <option v-for="zone in timeZoneOptions" :key="zone" :value="zone">{{ zone }}</option>
+              </select>
+              <input v-else id="timezone" v-model.trim="localConfig.TIMEZONE" class="ui-input" placeholder="America/Los_Angeles" :disabled="isLoading" aria-describedby="timezone-hint" />
+              <span id="timezone-hint" class="text-xs font-normal text-ink-4">All users see times in this zone. Saving recalculates upcoming cron and preset runs.</span>
+            </div>
+
             <label class="ui-label" for="logLevel">
               Log level
               <select id="logLevel" v-model="localConfig.LOG_LEVEL" class="ui-input" :disabled="isLoading">
@@ -448,7 +457,7 @@ LLM_MODEL=gpt-4o-mini</code></pre>
             </div>
           </div>
           <RequestExpiryControls :enabled="originalConfig.SEER_AUTO_DECLINE_DAYS > 0" :dry-run="originalConfig.SEER_AUTO_DECLINE_DRY_RUN" :disabled="isLoading || hasChanges" />
-          <p class="m-0 mt-auto pt-3 text-xs leading-relaxed text-ink-4">Checked daily at 04:30 server time. Only new SuggestArr deliveries are tracked; media files stay untouched.</p>
+          <p class="m-0 mt-auto pt-3 text-xs leading-relaxed text-ink-4">Checked daily at 04:30 ({{ timeZone }}). Only new SuggestArr deliveries are tracked. Media files stay untouched.</p>
         </SectionCard>
 
         <SectionCard icon="fas fa-sync-alt" title="Replace rejected requests" :description="localConfig.REQUEST_BACKEND === 'arr' ? 'Offer an alternative when you reject a suggestion in the approval queue.' : 'Offer an alternative when a request is declined in Seerr or Overseerr.'" class="xl:col-span-2">
@@ -546,6 +555,7 @@ import { confirmDialog } from '@/utils/confirmDialog';
 import unsavedChangesGuard from './mixins/unsavedChangesGuard';
 import BaseCheckbox from '@/components/common/BaseCheckbox.vue';
 import { languageOptions } from '@/utils/titleLanguage.js';
+import { getTimeZone } from '@/utils/dateUtils.js';
 import RequestExpiryControls from './RequestExpiryControls.vue';
 import RequestReplacementControls from './RequestReplacementControls.vue';
 import SeasonFollowupControls from './SeasonFollowupControls.vue';
@@ -628,11 +638,17 @@ export default {
     requestTarget() {
       return this.localConfig.REQUEST_BACKEND === 'arr' ? 'Radarr/Sonarr' : 'Seer';
     },
+    timeZone: getTimeZone,
+    timeZoneOptions() {
+      if (!Intl.supportedValuesOf) return [];
+      // Retain valid aliases from older installations or different IANA database versions.
+      return [...new Set(['UTC', this.config.TIMEZONE, ...Intl.supportedValuesOf('timeZone')].filter(Boolean))];
+    },
     sectionMeta() {
       return {
         ai: { title: 'AI provider', subtitle: 'The language model behind AI Search and AI recommendations.' },
         workflow: { title: 'Approvals', subtitle: 'Choose how suggestions are reviewed, when Seerr requests expire, and who can see them.' },
-        system: { title: 'System', subtitle: 'Logging, cache, sign-in, reverse-proxy path and configuration backups.' },
+        system: { title: 'System', subtitle: 'Timezone, logging, cache, sign-in, reverse-proxy path and configuration backups.' },
       }[this.section] || { title: 'Advanced', subtitle: '' };
     },
     // Without a profile choice there is no "default of the default": English
@@ -672,6 +688,7 @@ export default {
         // Set default values for new advanced settings
         const advancedDefaults = {
           LOG_LEVEL: 'INFO',
+          TIMEZONE: 'UTC',
           ENABLE_DEBUG_MODE: false,
           ENABLE_PERFORMANCE_MONITORING: false,
           CACHE_TTL: 24,
@@ -901,6 +918,7 @@ export default {
           data: {
             SELECTED_USERS: this.localConfig.SELECTED_USERS || [],
             LOG_LEVEL: this.localConfig.LOG_LEVEL || 'INFO',
+            ...(this.localConfig.TIMEZONE !== this.originalConfig.TIMEZONE && { TIMEZONE: this.localConfig.TIMEZONE }),
             ENABLE_DEBUG_MODE: this.localConfig.ENABLE_DEBUG_MODE || false,
             ENABLE_PERFORMANCE_MONITORING: this.localConfig.ENABLE_PERFORMANCE_MONITORING || false,
             CACHE_TTL: this.localConfig.CACHE_TTL || 24,
@@ -986,6 +1004,7 @@ export default {
       const defaults = {
         SELECTED_USERS: [],
         LOG_LEVEL: 'INFO',
+        TIMEZONE: 'UTC',
         ENABLE_DEBUG_MODE: false,
         ENABLE_PERFORMANCE_MONITORING: false,
         CACHE_TTL: 24,

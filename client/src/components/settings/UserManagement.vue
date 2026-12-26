@@ -281,6 +281,7 @@
 </template>
 
 <script>
+import { formatDateTime, parseTimestamp } from '@/utils/dateUtils.js';
 import ToggleTrack from '@/components/common/ToggleTrack.vue';
 import { useAuth } from '@/composables/useAuth';
 import {
@@ -789,13 +790,12 @@ export default {
     // The UI is English, so dates follow it instead of the browser locale.
     formatDate(ts, includeTime = true) {
       if (!ts) return 'Never';
-      const date = new Date(ts);
-      if (Number.isNaN(date.getTime())) return 'Not available';
-      return date.toLocaleString('en', { dateStyle: 'medium', ...(includeTime ? { timeStyle: 'short' } : {}) });
+      const formatted = formatDateTime(ts, 'en', { dateStyle: 'medium', ...(includeTime ? { timeStyle: 'short' } : {}) });
+      return formatted === 'N/A' ? 'Not available' : formatted;
     },
 
     relativeTime(ts) {
-      const seconds = (new Date(ts).getTime() - Date.now()) / 1000;
+      const seconds = (parseTimestamp(ts).getTime() - Date.now()) / 1000;
       if (Number.isNaN(seconds)) return 'Not available';
       const units = [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]];
       const [unit, size] = units.find(([, unitSize]) => Math.abs(seconds) >= unitSize) || ['second', 1];

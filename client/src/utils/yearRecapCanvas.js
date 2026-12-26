@@ -1,6 +1,7 @@
 /** One final-frame renderer for annual story previews and 1080×1920 PNGs. */
 import { containRect, fanLayout, loadImage } from './recapCanvas.js';
 import { drawCinemaIcon, drawCinemaPattern } from './cinemaIcons.js';
+import { formatCalendarDate } from './dateUtils.js';
 
 const logoUrl = new URL('../assets/logo.png', import.meta.url).href;
 const providerLogos = {
@@ -19,7 +20,7 @@ const percent = (part, total) => total ? Math.round(part / total * 100) : 0;
 const CARD_TINTS = ['brand', 'anime', 'notice', 'good'];
 // Each story's signature icon, drawn in its accent colour beside the headline.
 const STORY_ICONS = { intro: 'clapper', discovery: 'ticket', watched: 'tv', hitrate: 'play', time: 'popcorn', genres: 'masks', titles: 'reel', badges: 'star', summary: 'film' };
-const shortDate = iso => new Date(iso).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+const shortDate = iso => formatCalendarDate(iso, 'en-US', { month: 'long', day: 'numeric' });
 
 export async function renderYearStory(canvas, data, story) {
   await document.fonts?.ready;

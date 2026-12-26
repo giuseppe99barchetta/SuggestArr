@@ -46,7 +46,7 @@
           <template v-if="queueStatus.failed > 0"> · <span class="text-bad">{{ queueStatus.failed }} failed</span></template>
         </span>
         <span v-if="queueStatus.unavailable_since" class="text-caution">
-          Waiting for Seer, Radarr or Sonarr: unreachable since {{ formatUtc(queueStatus.unavailable_since) }}. Deliveries resume by themselves; after 7 days of this they are marked failed and can be retried.
+          Waiting for Seer, Radarr or Sonarr: unreachable since {{ formatDateTime(queueStatus.unavailable_since) }}. Deliveries resume by themselves; after 7 days of this they are marked failed and can be retried.
         </span>
       </div>
       <button type="button" class="h-8 w-8 cursor-pointer rounded-[8px] border-0 bg-transparent text-ink-4 hover:text-ink" aria-label="Dismiss" @click="dismissQueueBanner"><i aria-hidden="true" class="fas fa-times"></i></button>
@@ -125,8 +125,8 @@
 
         <div class="flex flex-[1_1_130px] flex-col gap-0.5" :data-tour-id="index === 0 ? 'jobs-first-card-details' : null">
           <span class="text-xs font-semibold text-ink-4">Schedule</span>
-          <span class="text-sm font-semibold text-ink">{{ formatSchedule(job) }}</span>
-          <span class="text-xs text-ink-4">{{ job.enabled && job.next_run ? `Next run ${timeFromNow(job.next_run)}` : 'Paused' }}</span>
+          <span class="text-sm font-semibold text-ink">{{ formatSchedule(job) }} <span class="text-xs font-normal text-ink-4">({{ timeZone }})</span></span>
+          <span class="text-xs text-ink-4" :title="job.enabled && job.next_run ? formatDateTime(job.next_run) : null">{{ job.enabled && job.next_run ? `Next run ${timeFromNow(job.next_run)}` : 'Paused' }}</span>
         </div>
 
         <div class="flex flex-[1_1_130px] flex-col gap-0.5">
@@ -177,7 +177,7 @@
           <tbody>
             <tr v-for="exec in recentHistory.slice(0, 5)" :key="exec.id" class="border-t border-edge">
               <td class="px-[18px] py-3.5 font-semibold text-ink">{{ exec.job_name }}</td>
-              <td class="px-[18px] py-3.5 text-ink-2">{{ formatDate(exec.started_at) }}</td>
+              <td class="px-[18px] py-3.5 text-ink-2">{{ formatDateTime(exec.started_at) }}</td>
               <td class="px-[18px] py-3.5 text-ink-2">{{ exec.status === 'failed' && exec.error_message ? exec.error_message : `${exec.results_count} found · ${exec.requested_count} requested` }}</td>
               <td class="px-[18px] py-3.5"><span class="inline-flex items-center gap-1.5 text-[0.8125rem] font-semibold" :class="runStatus(exec.status).text"><span class="h-2 w-2 rounded-full" :class="runStatus(exec.status).dot"></span>{{ runStatus(exec.status).label }}</span></td>
             </tr>
@@ -245,7 +245,7 @@ import DryRunResultModal from './jobs/DryRunResultModal.vue';
 import OnboardingTour from '@/components/OnboardingTour.vue';
 import AppDialog from '@/components/ui/AppDialog.vue';
 import ActionMenu from '@/components/ui/ActionMenu.vue';
-import { timeFromNow } from '@/utils/dateUtils.js';
+import { formatDateTime, getTimeZone, timeFromNow } from '@/utils/dateUtils.js';
 import { hitRate, hitRatesBySource } from '@/utils/jobHitRates.js';
 import { getJobTypeIcon as resolveJobTypeIcon, getJobTypeLabel as resolveJobTypeLabel, formatJobSchedule } from '@/utils/jobTypeVisuals.js';
 import { readStorage, writeStorage, removeStorage } from '@/utils/storage.js';
@@ -383,6 +383,7 @@ export default {
     };
   },
   computed: {
+    timeZone: getTimeZone,
     sourceHitRates() {
       return hitRatesBySource(this.jobs);
     },
@@ -760,16 +761,7 @@ export default {
     formatSchedule: formatJobSchedule,
     hitRate,
 
-    formatUtc(isoText) {
-      // The server sends naive UTC timestamps without a zone marker.
-      return this.formatDate(/Z|[+-]\d\d:?\d\d$/.test(isoText) ? isoText : `${isoText}Z`);
-    },
-
-    formatDate(dateStr) {
-      if (!dateStr) return 'N/A';
-      const date = new Date(dateStr);
-      return date.toLocaleString();
-    },
+    formatDateTime,
 
     hasFilters(job) {
       const filters = job.filters || {};

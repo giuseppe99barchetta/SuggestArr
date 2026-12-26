@@ -5,7 +5,7 @@ date they were earned without a separate achievements table.
 """
 import json
 from collections import namedtuple
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from api_service.services.filter_normalization import TMDB_GENRE_MAP
 
@@ -68,17 +68,18 @@ def month_key(date):
     return date.year * 12 + date.month - 1
 
 
-def month_streaks(dates, now):
+def month_streaks(dates, now, zone=timezone.utc):
     """Measure consecutive calendar months containing at least one date.
 
     :param dates: Timezone-aware datetimes in any order.
     :param now: Reference instant; a streak is still current if its last month is this or the previous one.
+    :param zone: Time zone defining the calendar month boundaries.
     :return: Tuple ``(current, longest, reached)`` where ``reached`` maps a run length to the first
         date of the month that completed it for the first time.
     """
     firsts = {}
     for date in sorted(dates):
-        firsts.setdefault(month_key(date), date)
+        firsts.setdefault(month_key(date.astimezone(zone)), date)
     current = longest = run = 0
     previous = None
     reached = {}
@@ -87,7 +88,7 @@ def month_streaks(dates, now):
         previous = key
         longest = max(longest, run)
         reached.setdefault(run, firsts[key])
-    if previous is not None and month_key(now) - previous <= 1:
+    if previous is not None and month_key(now.astimezone(zone)) - previous <= 1:
         current = run
     return current, longest, reached
 
@@ -127,7 +128,7 @@ def _balanced(rows, n):
     return reached, min(counts['movie'], counts['tv'])
 
 
-def build_badges(rows, scope, now, watch_tracking):
+def build_badges(rows, scope, now, watch_tracking, zone=timezone.utc):
     """Evaluate every badge for one recap scope.
 
     :param rows: ``LedgerTitle`` rows with timezone-aware ``requested_at``/``watched_at``.
@@ -135,6 +136,7 @@ def build_badges(rows, scope, now, watch_tracking):
     :param now: Reference instant for anniversaries and streaks.
     :param watch_tracking: Whether a media server can report watched suggestions. Watch-based
         badges are omitted otherwise, rather than shown as permanently locked.
+    :param zone: Time zone defining the streak's calendar month boundaries.
     :return: Tuple ``(badges, next_badge, streak)``; ``streak`` is ``None`` without watch tracking.
     """
     rows = sorted(rows, key=lambda row: row.requested_at)
@@ -151,7 +153,7 @@ def build_badges(rows, scope, now, watch_tracking):
         reached, progress = _balanced(rows, n) if key == 'balanced' else _first_reaching(rows, VARIETY_KEYS[key], n)
         badges.append(_badge(badge_id, 'variety', label, n, progress, reached, description))
     if watch_tracking:
-        current, longest, reached = month_streaks(watched, now)
+        current, longest, reached = month_streaks(watched, now, zone)
         streak = {'current': current, 'longest': longest}
         badges += [_badge(f'streak_{n}', 'streak', label, n, longest, reached.get(n),
                           f'Watch a suggested title in {n} consecutive months') for n, label in STREAK_BADGES]

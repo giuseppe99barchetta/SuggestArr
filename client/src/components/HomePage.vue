@@ -153,7 +153,7 @@
             <span class="truncate text-sm font-semibold text-ink">{{ job.name }}</span>
             <span class="text-[0.8125rem] text-ink-3">{{ job.schedule }}</span>
           </div>
-          <span class="whitespace-nowrap text-[0.8125rem] font-semibold" :class="job.enabled ? 'text-ink' : 'text-caution'">{{ job.next }}</span>
+          <span class="whitespace-nowrap text-[0.8125rem] font-semibold" :class="job.enabled ? 'text-ink' : 'text-caution'" :title="job.nextRun ? zonedRunTime(job.nextRun) : null">{{ job.next }}</span>
         </div>
       </section>
     </div>
@@ -180,7 +180,7 @@
 
 <script>
 import axios from 'axios';
-import { formatDate, timeFromNow } from '@/utils/dateUtils.js';
+import { formatDate, formatDateTime, getTimeZone, parseTimestamp, timeFromNow } from '@/utils/dateUtils.js';
 import { formatJobSchedule, getJobTypeIcon } from '@/utils/jobTypeVisuals.js';
 import AppDialog from '@/components/ui/AppDialog.vue';
 import MediaCard from '@/components/ui/MediaCard.vue';
@@ -247,7 +247,7 @@ export default {
       return this.readyToWatch.filter(request => !recent.has(`${request.media_type}:${request.request_id}`)).slice(0, 12);
     },
     greeting() {
-      const hour = new Date().getHours();
+      const hour = Number(formatDateTime(new Date(), 'en', { hour: 'numeric', hourCycle: 'h23' }));
       if (hour < 12) return 'Good morning';
       if (hour < 18) return 'Good afternoon';
       return 'Good evening';
@@ -292,7 +292,7 @@ export default {
           nextRun: job.enabled ? job.next_run : null,
           next: job.enabled ? (timeFromNow(job.next_run) || 'Not scheduled') : 'Paused',
         }))
-        .sort((a, b) => (a.nextRun ? new Date(a.nextRun) : Infinity) - (b.nextRun ? new Date(b.nextRun) : Infinity))
+        .sort((a, b) => (a.nextRun ? parseTimestamp(a.nextRun) : Infinity) - (b.nextRun ? parseTimestamp(b.nextRun) : Infinity))
         .slice(0, 4);
     },
     activity() {
@@ -322,6 +322,9 @@ export default {
   },
   methods: {
     formatDate,
+    zonedRunTime(value) {
+      return `${formatDateTime(value)} (${getTimeZone()})`;
+    },
 
     tabLink(tab) {
       return { name: 'DashboardTab', params: { tab } };
@@ -364,7 +367,7 @@ export default {
           }))
         );
 
-        allRequests.sort((a, b) => new Date(b.requested_at) - new Date(a.requested_at));
+        allRequests.sort((a, b) => parseTimestamp(b.requested_at) - parseTimestamp(a.requested_at));
 
         this.recentRequests = allRequests.slice(0, 20).map(request => ({ ...request, _key: `sent-${request.request_id}` }));
       } catch (error) {
@@ -380,7 +383,7 @@ export default {
         const { data } = await axios.get('/api/automation/requests', { params: { page: 1, sort_by: 'date-desc', progress: 'available' } });
         this.readyToWatch = (data.data || [])
           .flatMap(source => source.requests.map(req => ({ ...req, source_title: source.source_title, _key: `ready-${req.request_id}` })))
-          .sort((a, b) => new Date(b.requested_at) - new Date(a.requested_at));
+          .sort((a, b) => parseTimestamp(b.requested_at) - parseTimestamp(a.requested_at));
       } catch (error) {
         // The section is a bonus; Home works without it.
         console.error('Error loading titles ready to watch:', error);

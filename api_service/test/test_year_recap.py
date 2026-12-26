@@ -47,6 +47,33 @@ def test_utc_year_boundaries_and_future_records(db):
     assert data['isYearToDate']
 
 
+def test_configured_year_and_month_boundaries_apply_to_requests_and_badges(db):
+    """Bucket UTC ledger timestamps by the installation's local calendar."""
+    seed(db, 5)
+    dates = ['2026-01-01 07:59:59', '2026-01-01 08:00:00', '2026-03-01 07:59:59',
+             '2026-04-01 06:59:59', '2027-01-01 07:59:59']
+    with db.get_connection() as conn:
+        conn.executemany('UPDATE recap_titles SET requested_at=?, watched_at=? WHERE tmdb_id=?',
+                         [(date, date, str(index)) for index, date in enumerate(dates)])
+        conn.commit()
+    env = {'TIMEZONE': 'America/Los_Angeles', 'SELECTED_SERVICE': 'plex',
+           'PLEX_API_URL': 'https://media.example', 'PLEX_TOKEN': 'test-only'}
+    now = datetime(2027, 1, 1, 8, tzinfo=timezone.utc)
+    repo = YearRecapRepository(db)
+    data = repo.summary(ADMIN, env, 2026, 'server', now=now)
+    assert data['requested']['total'] == 4
+    assert [month['requests'] for month in data['monthly']] == [1, 1, 1] + [0] * 8 + [1]
+    assert data['streak'] == {'longest': 3, 'months': 4}
+    assert data['availableYears'] == [2027, 2026, 2025]
+    assert {badge['id']: badge['unlockedAt'] for badge in data['badgesUnlocked']} == {
+        'streak_3': '2026-03-01T07:59:59+00:00',
+        'one_year': '2027-01-01T07:59:59+00:00',
+    }
+    on_new_years_eve = repo.summary(ADMIN, env, 2026, 'server', now=datetime(2027, 1, 1, 7, tzinfo=timezone.utc))
+    assert on_new_years_eve['isYearToDate']
+    assert on_new_years_eve['availableYears'] == [2026, 2025]
+
+
 @pytest.mark.parametrize('mode', ['all', 'own', 'own_all'])
 def test_personal_isolation_and_forbidden_server_scope(db, mode):
     seed(db, 3)
@@ -90,16 +117,37 @@ def test_authenticated_route_real_db_and_explicit_watch_loading(db):
     assert route_client(db, None).get('/api/recap/year').status_code == 401
 
 
+@pytest.mark.parametrize(('zone', 'year', 'explicit_status'), [
+    ('America/Los_Angeles', 2026, 400),
+    ('Pacific/Auckland', 2027, 200),
+])
+def test_route_defaults_and_validates_year_in_configured_timezone(db, zone, year, explicit_status):
+    """Resolve the requested year on January 1 UTC using the installation calendar."""
+    from api_service.blueprints.recap import routes
+    now = datetime(2027, 1, 1, 1, tzinfo=timezone.utc)
+    with patch.object(routes, 'DatabaseManager', return_value=db), \
+            patch.object(routes, 'load_env_vars', return_value={'TIMEZONE': zone}), \
+            patch.object(routes, 'datetime') as clock:
+        clock.now.return_value = now
+        client = route_client(db, ADMIN)
+        data = client.get('/api/recap/year?scope=server').json['data']
+        assert data['year'] == year
+        assert data['isYearToDate']
+        assert data['generatedAt'] == now.isoformat()
+        assert client.get('/api/recap/year?scope=server&year=2027').status_code == explicit_status
+
+
 def activity_data(provider='plex', scope='personal'):
     return {'provider': provider, 'providerLabel': provider.title(), 'scope': scope, 'year': 2026,
             'generatedAt': NOW.isoformat()}
 
 
-def run_watch(data, profiles, payloads):
+def run_watch(data, profiles, payloads, zone='UTC'):
     import asyncio
     client = YearWatchActivity()
     client._json = AsyncMock(side_effect=payloads)
-    env = {f'{data["provider"].upper()}_API_URL': 'https://media.example', f'{data["provider"].upper()}_TOKEN': 'test-only'}
+    env = {f'{data["provider"].upper()}_API_URL': 'https://media.example',
+           f'{data["provider"].upper()}_TOKEN': 'test-only', 'TIMEZONE': zone}
     return asyncio.run(client.load(data, profiles, env)), client
 
 
@@ -127,6 +175,18 @@ def test_jellyfin_last_played_snapshot_ignores_lifetime_play_count():
     assert result['watched']['episodes'] == 0
     assert 'snapshot' in result['watchNote']
     assert '/Users/alice/Items' in client._json.call_args.args[0]
+
+
+def test_playback_uses_local_new_year_at_both_bounds():
+    """Include plays at the start and omit plays at the end of the local year."""
+    dates = ['2027-01-01T08:00:00Z', '2027-01-01T07:59:59Z',
+             '2026-01-01T08:00:00Z', '2026-01-01T07:59:59Z']
+    items = [{'Id': str(index), 'Type': 'Movie' if index in (1, 2) else 'Episode',
+              'UserData': {'LastPlayedDate': date}} for index, date in enumerate(dates)]
+    data = {**activity_data('jellyfin'), 'generatedAt': '2027-02-01T00:00:00Z'}
+    result, _ = run_watch(data, [{'provider': 'jellyfin', 'external_user_id': 'alice'}],
+                          [{'Items': items, 'TotalRecordCount': len(items)}], 'America/Los_Angeles')
+    assert result['watched'] == {'movies': 2, 'episodes': 0, 'series': 0}
 
 
 def test_missing_link_never_fetches_global_history_and_errors_remain_private():

@@ -140,6 +140,10 @@ SuggestArr uses Trakt's device-code flow and sends `urn:ietf:wg:oauth:2.0:oob` a
 
 SuggestArr includes safety tools for running automation without flooding Seer or keeping unwanted media forever.
 
+### Schedule timezone
+
+Preset and cron schedules use the timezone selected in **System → General → Timezone** (default `UTC`). Changing it recalculates upcoming runs for all users.
+
 ### Pause jobs while Seer has pending requests
 
 Each job has a **Pause while Seer requests are pending** option in its schedule settings.
@@ -154,7 +158,7 @@ With Radarr & Sonarr delivery (no Seer), the same option pauses the job while Ra
 
 ### Auto-decline pending Seerr requests
 
-Under **Approvals -> Seerr pending requests**, set **Auto-decline after (days)** to expire requests still waiting for approval in Seerr. `0` disables the feature; preview-only mode is enabled by default. Runs happen daily at 04:30 server time, or manually from the same page, which also shows the audit log.
+Under **Approvals -> Seerr pending requests**, set **Auto-decline after (days)** to expire requests still waiting for approval in Seerr. `0` disables the feature; preview-only mode is enabled by default. Runs happen daily at 04:30 in the configured timezone, or manually from the same page, which also shows the audit log.
 
 Only new requests delivered by SuggestArr after upgrading can be tracked, including deliveries made while expiry is disabled. Existing requests are excluded. Age starts at creation in Seerr. Approved requests and media files are untouched; SuggestArr keeps its history and duplicate guards. The Seerr API key needs `MANAGE_REQUESTS` or `ADMIN` permissions for real declines.
 

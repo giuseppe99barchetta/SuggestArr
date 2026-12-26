@@ -9,6 +9,7 @@ from api_service.config.config import (
 )
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
+from api_service.jobs.job_manager import JobManager
 from api_service.services.config_service import ConfigService
 from api_service.services.integration_security import bind_flat_credentials
 from api_service.utils.ssrf_guard import validate_url
@@ -142,6 +143,7 @@ def save_config():
     try:
         config_data = _merge_secrets(request.json or {}, load_env_vars())
         save_env_vars(config_data)
+        JobManager.refresh_timezone()
         db = DatabaseManager()
         _sync_integrations_from_flat(db, config_data)
         db.refresh_config()
@@ -160,6 +162,7 @@ def reset_config():
     """
     try:
         clear_env_vars()
+        JobManager.refresh_timezone()
         return jsonify({'message': 'Configuration cleared successfully!', 'status': 'success'}), 200
     except Exception as e:
         logger.error(f'Error clearing configuration: {str(e)}', exc_info=True)
@@ -247,6 +250,8 @@ def save_config_section_endpoint(section_name):
 
         section_data = _merge_secrets(section_data, load_env_vars())
         save_config_section(section_name, section_data)
+        if section_name == 'advanced' and 'TIMEZONE' in section_data:
+            JobManager.refresh_timezone()
         # Keep the integrations table in sync whenever service credentials are saved.
         db = DatabaseManager()
         _sync_integrations_from_flat(db, section_data)
@@ -286,6 +291,7 @@ def get_setup_status():
 
         return jsonify({
             'setup_completed': setup_completed,
+            'timezone': config.get('TIMEZONE', 'UTC'),
             'is_complete': is_complete,
             'selected_service': config.get('SELECTED_SERVICE'),
             'has_tmdb_key': bool(config.get('TMDB_API_KEY')),
@@ -663,6 +669,7 @@ def import_config():
             return jsonify({'message': 'Request body must be valid JSON', 'status': 'error'}), 400
 
         ConfigService.import_config(data)
+        JobManager.refresh_timezone()
         logger.info("Admin config import completed by user '%s'", _current_username())
         return jsonify({'message': 'Configuration imported successfully', 'status': 'success'}), 200
     except ValueError as e:

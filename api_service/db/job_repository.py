@@ -12,6 +12,11 @@ from api_service.db.cascading_delete import delete_cascading
 from api_service.db.database_manager import DatabaseManager
 
 
+def _execution_timestamp() -> str:
+    """Return the current UTC instant in the offset-free ISO format used by job history."""
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+
+
 class JobRepository:
     """Repository for managing discover jobs and their execution history."""
 
@@ -401,7 +406,7 @@ class JobRepository:
             INSERT INTO job_execution_history (job_id, started_at, status)
             VALUES (?, ?, ?)
         """
-        params = (job_id, datetime.now().isoformat(), 'running')
+        params = (job_id, _execution_timestamp(), 'running')
 
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
@@ -428,7 +433,7 @@ class JobRepository:
         """Create the one history row owned by an asynchronously queued run."""
         query = """INSERT INTO job_execution_history (job_id, started_at, status, trigger_source,
                    initiated_by_user_id, api_key_id, queued_at) VALUES (?, ?, ?, ?, ?, ?, ?)"""
-        now = datetime.now().isoformat()
+        now = _execution_timestamp()
         params = (job_id, now, 'queued', trigger, initiated_by_user_id, api_key_id, now)
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
@@ -449,7 +454,7 @@ class JobRepository:
             cursor = conn.cursor()
             if self.db.db_type in ('mysql', 'mariadb', 'postgres'):
                 query = query.replace('?', '%s')
-            cursor.execute(query, ('running', datetime.now().isoformat(), execution_id))
+            cursor.execute(query, ('running', _execution_timestamp(), execution_id))
             conn.commit()
 
     _HISTORY_SELECT = (
@@ -549,7 +554,7 @@ class JobRepository:
             WHERE id = ?
         """
         params = (
-            datetime.now().isoformat(),
+            _execution_timestamp(),
             status,
             results_count,
             requested_count,
@@ -584,7 +589,7 @@ class JobRepository:
                  f"error_message = {placeholder} WHERE id = {placeholder} AND status IN ('running', 'queued')")
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(query, (datetime.now().isoformat(), status, error_message, exec_id))
+            cursor.execute(query, (_execution_timestamp(), status, error_message, exec_id))
             conn.commit()
 
     def fail_interrupted_executions(self) -> int:
@@ -897,11 +902,7 @@ class JobRepository:
                 'trigger_source': row[9] if len(row) > 9 else 'schedule',
             }
 
-        # Database drivers return TIMESTAMP columns as datetime objects. Flask
-        # serializes naive datetimes as GMT HTTP dates, even though execution
-        # history is stored in the container's local time. The browser then
-        # applies its timezone offset again. Keep the stored wall-clock value
-        # explicit and database-independent by returning ISO strings instead.
+        # Preserve the same naive UTC ISO format for all database drivers.
         for field in ('started_at', 'finished_at'):
             if isinstance(data.get(field), datetime):
                 data[field] = data[field].isoformat()

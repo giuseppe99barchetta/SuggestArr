@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, g, jsonify, request
 
 from api_service.auth.middleware import require_role
-from api_service.config.config import load_env_vars
+from api_service.config.config import get_timezone, load_env_vars
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
 from api_service.db.recap_repository import RecapRepository
@@ -21,17 +21,21 @@ logger = LoggerManager.get_logger('RecapRoute')
 @require_role('admin', 'user')
 @limiter.limit('10 per minute')
 def get_year_recap():
-    year = request.args.get('year', str(datetime.now(timezone.utc).year))
-    scope = request.args.get('scope', 'personal')
-    if (set(request.args) - {'year', 'scope', 'include_playback'} or len(year) != 4
-            or not year.isascii() or not year.isdecimal()
-            or not 2000 <= int(year) <= datetime.now(timezone.utc).year
-            or scope not in ('personal', 'server')
-            or request.args.get('include_playback', 'false') not in ('true', 'false')
-            or any(len(request.args.getlist(key)) != 1 for key in request.args)):
-        return jsonify({'status': 'error', 'message': 'Provide a valid year and recap scope'}), 400
+    """Return the requested recap, using the configured zone to determine the current year."""
     try:
-        db, env = DatabaseManager(), load_env_vars()
+        env = load_env_vars()
+        now = datetime.now(timezone.utc)
+        current_year = now.astimezone(get_timezone(env)).year
+        year = request.args.get('year', str(current_year))
+        scope = request.args.get('scope', 'personal')
+        if (set(request.args) - {'year', 'scope', 'include_playback'} or len(year) != 4
+                or not year.isascii() or not year.isdecimal()
+                or not 2000 <= int(year) <= current_year
+                or scope not in ('personal', 'server')
+                or request.args.get('include_playback', 'false') not in ('true', 'false')
+                or any(len(request.args.getlist(key)) != 1 for key in request.args)):
+            return jsonify({'status': 'error', 'message': 'Provide a valid year and recap scope'}), 400
+        db = DatabaseManager()
         repo = YearRecapRepository(db)
         if request.args.get('include_playback') == 'true':
             # The hit rate reads the ledger, so refresh it first; a failed sync leaves it as it was.
@@ -39,7 +43,7 @@ def get_year_recap():
                 run_coroutine_sync(RecapWatchSync().sync(repo, g.current_user, env), logger)
             except Exception:
                 logger.warning('Recap watch sync skipped before the annual recap', exc_info=True)
-        data = repo.summary(g.current_user, env, int(year), scope)
+        data = repo.summary(g.current_user, env, int(year), scope, now=now)
         if request.args.get('include_playback') == 'true':
             profiles = db.get_user_media_profiles(int(g.current_user['id'])) if scope == 'personal' else []
             data.update(run_coroutine_sync(YearWatchActivity().load(data, profiles, env), logger))

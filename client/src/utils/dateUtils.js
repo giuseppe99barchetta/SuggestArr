@@ -1,6 +1,59 @@
-/**
- * Utility functions for date formatting and manipulation
- */
+import { computed, ref } from 'vue';
+
+const timeZone = ref('UTC');
+const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+
+export function getTimeZone() {
+  return timeZone.value;
+}
+
+/** The server supplies the installation zone to every account at startup. */
+export function setTimeZone(name) {
+  if (name === timeZone.value) return;
+  try {
+    // An older browser may have an older IANA database than the server.
+    new Intl.DateTimeFormat('en', { timeZone: name || 'UTC' });
+    timeZone.value = name || 'UTC';
+  } catch {
+    timeZone.value = 'UTC';
+  }
+}
+
+/** Offset-free ISO and SQL timestamps in the API are UTC. Preserve explicit offsets and HTTP dates. */
+export function parseTimestamp(value) {
+  if (value instanceof Date) return value;
+  if (value == null) return new Date(NaN);
+  if (typeof value === 'string') {
+    value = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(value)) {
+      value = value.replace(' ', 'T');
+      if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) value += 'Z';
+    }
+  }
+  return new Date(value);
+}
+
+export function formatDateTime(value, locale, options) {
+  const date = parseTimestamp(value);
+  if (Number.isNaN(date.getTime())) return 'N/A';
+  return date.toLocaleString(locale, { ...options, timeZone: getTimeZone() });
+}
+
+export function formatCalendarDate(value, locale, options) {
+  const date = parseTimestamp(value);
+  if (Number.isNaN(date.getTime())) return 'N/A';
+  // Date-only fields describe calendar days, not midnight instants.
+  return date.toLocaleDateString(locale, { ...options, timeZone: dateOnly.test(value) ? 'UTC' : getTimeZone() });
+}
+
+// Swedish numeric dates use YYYY-MM-DD, suitable for HTML date inputs and comparing calendar days.
+const dayFormatter = computed(() => new Intl.DateTimeFormat('sv-SE', { timeZone: getTimeZone() }));
+
+export function calendarDate(value = new Date()) {
+  if (dateOnly.test(value)) return value;
+  const date = parseTimestamp(value);
+  return Number.isNaN(date.getTime()) ? '' : dayFormatter.value.format(date);
+}
 
 /**
  * Formats a date string into a human-readable relative format
@@ -10,15 +63,11 @@
 export function formatDate(dateString) {
   if (!dateString) return 'N/A';
 
-  const date = new Date(dateString);
-  const now = new Date();
+  const day = calendarDate(dateString);
+  if (!day) return 'N/A';
 
-  // Reset time to midnight for accurate day comparison
-  const dateOnly = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const nowOnly = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-  const diffTime = nowOnly - dateOnly;
-  const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24)); // round: a DST day is 23 or 25 hours
+  // Compare date labels on a uniform scale, even when the local day was 23 or 25 hours long.
+  const diffDays = (Date.parse(calendarDate()) - Date.parse(day)) / 86400000;
 
   if (diffDays === 0) return 'today';
   if (diffDays === 1) return 'yesterday';
@@ -49,7 +98,7 @@ export default {
  * @returns {string} Relative label, or '' for a missing/invalid date
  */
 export function timeFromNow(value, now = new Date()) {
-  const date = value instanceof Date ? value : new Date(value);
+  const date = parseTimestamp(value);
   if (!value || Number.isNaN(date.getTime())) return '';
   const minutes = Math.round((date - now) / 60000);
   const abs = Math.abs(minutes);

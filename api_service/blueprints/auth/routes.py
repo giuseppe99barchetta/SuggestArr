@@ -44,7 +44,7 @@ from api_service.auth.middleware import (
 )
 from api_service.auth.api_key_service import ApiKeyService
 from api_service.db.api_key_repository import ApiKeyRepository
-from api_service.config.config import load_env_vars
+from api_service.config.config import get_timezone, load_env_vars
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
 from api_service.services.config_service import ConfigService
@@ -93,11 +93,13 @@ def create_api_key():
     if expires_at:
         try:
             expires_at = datetime.fromisoformat(str(expires_at).replace('Z', '+00:00'))
-            if expires_at.tzinfo is not None:
-                expires_at = expires_at.astimezone(timezone.utc).replace(tzinfo=None)
+            if expires_at.tzinfo is None:
+                # The date picker submits end of day in the installation's timezone.
+                expires_at = expires_at.replace(tzinfo=get_timezone())
+            expires_at = expires_at.astimezone(timezone.utc).replace(tzinfo=None)
             if expires_at <= datetime.now(timezone.utc).replace(tzinfo=None):
                 raise ValueError
-        except ValueError:
+        except (ValueError, OverflowError):
             return jsonify({'error': 'expires_at must be a future ISO-8601 timestamp'}), 400
     else:
         expires_at = None

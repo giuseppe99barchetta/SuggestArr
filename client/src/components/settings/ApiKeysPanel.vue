@@ -67,6 +67,7 @@
   </SectionCard>
 </template>
 <script>
+import { calendarDate, formatCalendarDate } from '@/utils/dateUtils.js';
 import { createApiKey, getApiKeys, revokeApiKey } from '@/api/api';
 import AppDialog from '@/components/ui/AppDialog.vue';
 import SectionCard from '@/components/ui/SectionCard.vue';
@@ -75,8 +76,11 @@ import { copyText } from '@/utils/clipboard.js';
 export default {
   name: 'ApiKeysPanel',
   components: { AppDialog, SectionCard },
-  data: () => ({ today: new Date().toLocaleDateString('sv'), keys: [], activeLimit: 10, name: '', expiresAt: '', creating: false, revoking: null, oneTimeKey: '', keyToRevoke: null }),
-  computed: { atLimit() { return this.keys.length >= this.activeLimit; } },
+  data: () => ({ keys: [], activeLimit: 10, name: '', expiresAt: '', creating: false, revoking: null, oneTimeKey: '', keyToRevoke: null }),
+  computed: {
+    today() { return calendarDate(); },
+    atLimit() { return this.keys.length >= this.activeLimit; },
+  },
   async mounted() { await this.load(); },
   methods: {
     async load() { try { const response = await getApiKeys(); this.keys = response.data.keys || []; this.activeLimit = response.data.active_limit || 10; } catch { this.$toast.error('Failed to load API keys'); } },
@@ -84,7 +88,7 @@ export default {
     async revoke() { const key = this.keyToRevoke; if (!key) return; this.revoking = key.id; try { await revokeApiKey(key.id); await this.load(); this.keyToRevoke = null; this.$toast.success('API key revoked'); } catch { this.$toast.error('Failed to revoke API key'); } finally { this.revoking = null; } },
     async copy() { if (await copyText(this.oneTimeKey)) this.$toast.success('API key copied'); else this.$toast.error('Copy failed'); },
     closeKey() { this.oneTimeKey = ''; },
-    formatDate(value) { return value ? new Date(value).toLocaleDateString() : '—'; },
+    formatDate(value) { return value ? formatCalendarDate(value) : '—'; },
   },
 };
 </script>
