@@ -43,7 +43,6 @@ services:
       - ./config_files:/app/config/config_files
     environment:
       - SUGGESTARR_PORT=5000
-      - TZ=Europe/Rome
 ```
 
 Start SuggestArr:
@@ -78,7 +77,7 @@ Keep `config_files` backed up. It contains:
 SuggestArr is available in the TrueNAS **community** catalog ([catalog page](https://apps.truenas.com/catalog/suggestarr_community/)).
 
 1. Open **Apps → Discover Apps** and search for *SuggestArr*.
-2. Click **Install** and set the time zone.
+2. Click **Install** and set the container time zone. After setup, choose the [SuggestArr timezone](#timezone) for job schedules.
 3. Keep the default **WebUI Port** (`30566`) or choose another free port.
 4. For **Config Storage**, keep *ixVolume* or choose a *Host Path*. A host path must be writable by the `apps` user (UID/GID 568), which the app runs as.
 5. Save, wait until the app is **Running**, then open the Web UI from the app page and follow the setup wizard.
@@ -172,7 +171,7 @@ A job's request limit counts new requests only. Discover and Trakt Recommendatio
 
 SQLite is the recommended default. PostgreSQL, MySQL, and MariaDB are available for larger or more advanced deployments.
 
-Once a day (05:00) SuggestArr deletes what nothing reads any more: expired or revoked sign-in sessions, delivered or permanently failed webhook deliveries after 30 days, Cleanup audit-log rows after 90 days, and leftover delivery locks. Requests, suggestions and run history are kept.
+Once a day (05:00 in the configured timezone) SuggestArr deletes what nothing reads any more: expired or revoked sign-in sessions, delivered or permanently failed webhook deliveries after 30 days, Cleanup audit-log rows after 90 days, and leftover delivery locks. Requests, suggestions and run history are kept.
 
 ### AI provider, Approvals, Webhooks, Cleanup and System
 
@@ -180,7 +179,13 @@ Once a day (05:00) SuggestArr deletes what nothing reads any more: expired or re
 - **Approvals**: approval flow, request expiry and replacement, and who sees what.
 - **Webhooks**: notifications and signed events.
 - **Cleanup**: Cleanup Automation.
-- **System**: logging, caching, API timeouts, reverse-proxy subpath, authentication, and configuration backups.
+- **System** includes the timezone, logging, caching, API timeouts, reverse-proxy subpath, authentication, and configuration backups.
+
+### Timezone
+
+In **System → General → Timezone**, choose an IANA timezone such as `America/Los_Angeles` and select **Save changes**. The setting applies to everyone. New installations and configurations without a `TIMEZONE` entry in `config.yaml` use `UTC`, regardless of the browser or container's `TZ` setting. If you previously relied on the host or container timezone, select that zone here after upgrading.
+
+SuggestArr recalculates upcoming runs immediately. A cron expression like `0 9 * * 1-5` runs at 09:00 Monday through Friday in the selected zone, following daylight saving changes. The same zone controls presets, daily maintenance, displayed timestamps, request statistics and recaps. Existing records stay unchanged. Stored timestamps and log files use UTC, and elapsed intervals such as retry delays keep their duration.
 
 ## Best Configuration
 
@@ -188,7 +193,7 @@ Once a day (05:00) SuggestArr deletes what nothing reads any more: expired or re
 
 Recommended defaults:
 
-- Log level `INFO` (System > Debug & appearance > Log level) for normal use.
+- Log level `INFO` (System > General > Log level) for normal use.
 - Keep authentication enabled.
 - Keep SQLite for small and normal home installs.
 - Use PostgreSQL only if you expect many users, many jobs, or want central database backups.
@@ -330,7 +335,6 @@ services:
       - ./config_files:/app/config/config_files
     environment:
       - SUGGESTARR_PORT=5000
-      - TZ=Europe/Rome
 
   ollama:
     image: ollama/ollama
@@ -471,7 +475,7 @@ Open **Approvals -> Seerr pending requests**:
 
 1. Set **Auto-decline after (days)** to an integer from 1 to 365. `0` disables both scheduled and manual expiry.
 2. Keep **Preview only (dry-run)** enabled, save, and select **Preview now** to review the audit log.
-3. To enable real declines, disable preview-only mode and save. The daily run at 04:30 server time now applies declines; **Decline expired requests** runs it immediately. Expand **Activity log** to inspect the results or refresh the log.
+3. To enable real declines, disable preview-only mode and save. The daily run at 04:30 in the configured timezone now applies declines. Select **Decline expired requests** to run it immediately. Expand **Activity log** to inspect the results or refresh the log.
 
 These settings are independent of approval inside SuggestArr. They use `SEER_AUTO_DECLINE_DAYS` (default `0`) and `SEER_AUTO_DECLINE_DRY_RUN` (default `true`) in the runtime configuration. Preview always reads the saved settings, so save pending changes before running it.
 
@@ -603,7 +607,7 @@ Cleanup
 
 Available settings:
 
-- Enable cleanup automation: daily cleanup runs at 04:15 server time.
+- Enable cleanup automation to run it daily at 04:15 in the configured timezone.
 - Dry-run mode: logs what would be deleted without touching files.
 - Grace period: number of days after request creation before an item is checked.
 - Run now (dry-run): immediately preview cleanup actions.
@@ -1090,6 +1094,6 @@ Set **SearXNG Base URL** in AI provider to the base address of a self-hosted Sea
 
 ### Need more logs
 
-Temporarily set **Log level** to `DEBUG` in System > Debug & appearance (saved as `LOG_LEVEL` in `config.yaml`). The `LOG_LEVEL` container variable is not applied to the application logger, because the saved setting, which defaults to `INFO`, takes precedence.
+Temporarily set **Log level** to `DEBUG` in System > General (saved as `LOG_LEVEL` in `config.yaml`). The `LOG_LEVEL` container variable is not applied to the application logger, because the saved setting, which defaults to `INFO`, takes precedence.
 
 Reproduce the issue, then return to `INFO`.

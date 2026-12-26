@@ -9,7 +9,7 @@
 
     <p v-if="loading" class="m-0 py-2 text-sm italic text-ink-4">Loading…</p>
 
-    <SectionCard v-else icon="fas fa-broom" title="Cleanup automation" description="Runs daily at 04:15 server-time.">
+    <SectionCard v-else icon="fas fa-broom" title="Cleanup automation" :description="`Runs daily at 04:15 (${timeZone}).`">
       <div class="flex flex-col gap-2.5">
         <button
           v-for="toggle in toggles"
@@ -120,6 +120,7 @@
 </template>
 
 <script>
+import { formatDateTime, getTimeZone } from '@/utils/dateUtils.js';
 import ToggleTrack from '@/components/common/ToggleTrack.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import SectionCard from '@/components/ui/SectionCard.vue';
@@ -151,6 +152,7 @@ export default {
   },
 
   computed: {
+    timeZone: getTimeZone,
     totalLogPages() {
       return Math.max(1, Math.ceil(this.log.length / this.logPageSize));
     },
@@ -247,14 +249,8 @@ export default {
 
     formatTs(ts) {
       if (!ts) return '—';
-      const raw = String(ts).trim();
-      const hasTimezone = /(?:z|gmt|[+-]\d{2}:?\d{2})$/i.test(raw);
-      const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
-      const date = new Date(hasTimezone ? normalized : `${normalized}Z`);
-      if (Number.isNaN(date.getTime())) {
-        return raw;
-      }
-      return date.toLocaleString();
+      const formatted = formatDateTime(ts);
+      return formatted === 'N/A' ? String(ts).trim() : formatted;
     },
 
     actionClass(action) {

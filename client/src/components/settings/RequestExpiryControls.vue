@@ -28,7 +28,7 @@
               <span class="ml-auto rounded-md bg-raised px-2 py-0.5 text-xs text-ink-2">{{ entry.action }}{{ entry.dry_run ? ' (preview)' : '' }}</span>
             </div>
             <p class="m-0 mt-2 break-words text-xs text-ink-3">{{ entry.reason }}</p>
-            <time class="mt-1 block text-xs tabular-nums text-ink-4">{{ entry.created_at }}</time>
+            <time class="mt-1 block text-xs tabular-nums text-ink-4">{{ formatDateTime(entry.created_at) }}</time>
           </li>
         </ul>
       </div>
@@ -37,6 +37,7 @@
 </template>
 
 <script>
+import { formatDateTime } from '@/utils/dateUtils.js';
 import { getRequestExpiryLog, runRequestExpiry } from '@/api/api.js';
 
 export default {
@@ -53,6 +54,7 @@ export default {
     this.loadLog();
   },
   methods: {
+    formatDateTime,
     async loadLog() {
       this.loading = true;
       this.logError = '';

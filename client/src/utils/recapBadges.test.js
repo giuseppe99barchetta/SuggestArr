@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { badgeHint, badgeMedallion, latestBadge, markBadgesSeen, newlyUnlocked, showHitRate, upNext } from './recapBadges.js';
+import { badgeHint, badgeMedallion, formatBadgeDate, latestBadge, markBadgesSeen, newlyUnlocked, showHitRate, upNext } from './recapBadges.js';
+import { setTimeZone } from './dateUtils.js';
 
 const store = new Map();
 globalThis.window = { localStorage: {
@@ -19,6 +20,14 @@ test('medallions and hints describe each badge kind', () => {
   assert.equal(badgeHint(badge('one_year', 'days', 365, { unlocks_at: '2027-03-04T00:00:00+00:00' })), 'Unlocks Mar 4, 2027');
   assert.equal(badgeHint(badge('genres_5', 'variety', 5, { progress: 3 })), '3 of 5 so far');
   assert.equal(badgeHint(badge('titles_10', 'titles', 10, { unlocked: true, unlocked_at: '2026-01-15T12:00:00+00:00' })), 'Unlocked Jan 15, 2026');
+});
+
+test('badge dates use the configured calendar', t => {
+  t.after(() => setTimeZone('UTC'));
+  assert.equal(formatBadgeDate('2027-01-01T07:59:59Z'), 'Jan 1, 2027');
+  setTimeZone('America/Los_Angeles');
+  assert.equal(formatBadgeDate('2027-01-01T07:59:59Z'), 'Dec 31, 2026');
+  assert.equal(formatBadgeDate('2027-01-01T08:00:00Z'), 'Jan 1, 2027');
 });
 
 test('latest badge follows unlock dates rather than list order', () => {

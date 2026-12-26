@@ -1,5 +1,7 @@
 /** Presentation rules for recap badges; the server decides what is unlocked and when. */
 
+import { formatCalendarDate } from './dateUtils.js';
+
 export const BADGE_GROUPS = [
   { kind: 'titles', title: 'Titles requested' },
   { kind: 'watched', title: 'Suggestions watched' },
@@ -24,7 +26,7 @@ export function badgeMedallion(badge) {
 
 export function formatBadgeDate(iso) {
   if (!iso) return '';
-  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return formatCalendarDate(iso, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 /** What is still missing for a locked badge, or when an unlocked one was earned. */

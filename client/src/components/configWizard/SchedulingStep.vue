@@ -22,6 +22,7 @@
       </button>
     </div>
 
+    <p class="mb-2 text-[0.8rem] text-ink-4">Schedules use {{ timeZone }}.</p>
     <p class="m-0 flex items-center gap-1.5 text-[0.8rem] text-ink-4">
       <i aria-hidden="true" class="fas fa-info-circle shrink-0 opacity-60"></i>
       You can change the schedule or add more jobs anytime from <strong>Settings → Jobs</strong>.
@@ -30,6 +31,7 @@
 </template>
 
 <script>
+import { getTimeZone } from '@/utils/dateUtils.js';
 export default {
   name: 'SchedulingStep',
   props: {
@@ -48,6 +50,7 @@ export default {
     };
   },
   computed: {
+    timeZone: getTimeZone,
     currentValue() {
       return this.config.WIZARD_SCHEDULE || 'daily';
     },

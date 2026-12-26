@@ -1,3 +1,5 @@
+import { formatCalendarDate } from '../../utils/dateUtils.js';
+
 /**
  * Formatting helpers for the Simkl recent-items preview.
  *
@@ -18,9 +20,8 @@
 export function formatWatchedDate(ts) {
   const seconds = Number(ts);
   if (!seconds || Number.isNaN(seconds)) return '';
-  const date = new Date(seconds * 1000);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString();
+  const formatted = formatCalendarDate(seconds * 1000);
+  return formatted === 'N/A' ? '' : formatted;
 }
 
 /**

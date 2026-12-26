@@ -5,13 +5,14 @@ Singleton that manages APScheduler jobs for both discover and recommendation aut
 import asyncio
 import threading
 import time
+from copy import copy
 from typing import Any, Callable, Dict, Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from api_service.utils.cron import cron_trigger
 
-from api_service.config.config import get_request_backend
+from api_service.config.config import get_request_backend, get_timezone
 from api_service.services.arr.arr_request_client import ArrRequestClient
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.job_repository import JobRepository
@@ -53,7 +54,9 @@ class JobManager:
         self.logger = LoggerManager.get_logger(self.__class__.__name__)
         # APScheduler's default grace is one second: a run started late (all ten threads busy, host
         # suspended) would be dropped with no history row. Run it late, once.
-        self.scheduler = BackgroundScheduler(job_defaults={'misfire_grace_time': 3600, 'coalesce': True})
+        self.scheduler = BackgroundScheduler(
+            timezone=get_timezone(), job_defaults={'misfire_grace_time': 3600, 'coalesce': True}
+        )
         self.repository = JobRepository()
         # Executors for different job types
         self._job_executors: Dict[str, Callable] = {}
@@ -93,6 +96,29 @@ class JobManager:
             self.scheduler.shutdown(wait=False)
             self.logger.info("Job scheduler stopped")
 
+    @classmethod
+    def refresh_timezone(cls) -> None:
+        """Reschedule existing cron jobs in the saved zone without restarting interval workers."""
+        with cls._lock:
+            manager = cls._instance
+            if manager is None or not manager._initialized:
+                return
+            scheduler = manager.scheduler
+            zone = get_timezone()
+            if scheduler.timezone == zone:
+                return
+            scheduler.timezone = zone
+            for job in scheduler.get_jobs():
+                if isinstance(job.trigger, CronTrigger):
+                    # Keep the parsed fields of both built-in jobs and user schedules.
+                    trigger = copy(job.trigger)
+                    trigger.timezone = zone
+                    if not job.pending and job.next_run_time is None:
+                        scheduler.modify_job(job.id, trigger=trigger)  # Keep paused jobs paused.
+                    else:
+                        scheduler.reschedule_job(job.id, trigger=trigger)
+            manager.logger.info("Updated cron schedules to %s", zone)
+
     def sync_jobs_from_db(self) -> None:
         """
         Synchronize jobs from the database to the scheduler.
@@ -105,10 +131,11 @@ class JobManager:
         db_job_ids = {f"discover_job_{job['id']}" for job in db_jobs}
 
         # Remove orphan jobs from scheduler
-        for job in self.scheduler.get_jobs():
-            if job.id.startswith('discover_job_') and job.id not in db_job_ids:
-                self.logger.info(f"Removing orphan job: {job.id}")
-                self.scheduler.remove_job(job.id)
+        with self._lock:
+            for job in self.scheduler.get_jobs():
+                if job.id.startswith('discover_job_') and job.id not in db_job_ids:
+                    self.logger.info(f"Removing orphan job: {job.id}")
+                    self.scheduler.remove_job(job.id)
 
         # Add/update jobs from database
         for job in db_jobs:
@@ -123,6 +150,11 @@ class JobManager:
         Args:
             job: Job dictionary from database.
         """
+        with self._lock:
+            self._schedule_job(job)
+
+    def _schedule_job(self, job: Dict[str, Any]) -> None:
+        """Replace a job while holding the lock shared with timezone changes."""
         job_id = f"discover_job_{job['id']}"
         self.logger.debug(f"Scheduling job: {job_id} ({job['name']})")
 
@@ -157,13 +189,12 @@ class JobManager:
             job_id: Database ID of the job.
         """
         scheduler_job_id = f"discover_job_{job_id}"
-        existing = self.scheduler.get_job(scheduler_job_id)
-
-        if existing:
-            self.scheduler.remove_job(scheduler_job_id)
-            self.logger.info(f"Unscheduled job: {scheduler_job_id}")
-        else:
-            self.logger.debug(f"Job not found in scheduler: {scheduler_job_id}")
+        with self._lock:
+            if self.scheduler.get_job(scheduler_job_id):
+                self.scheduler.remove_job(scheduler_job_id)
+                self.logger.info(f"Unscheduled job: {scheduler_job_id}")
+            else:
+                self.logger.debug(f"Job not found in scheduler: {scheduler_job_id}")
 
     def run_job_now(self, job_id: int) -> None:
         """
@@ -503,18 +534,18 @@ class JobManager:
             CronTrigger instance or None if invalid.
         """
         presets = {
-            'daily': CronTrigger(hour=0, minute=0),
-            'weekly': CronTrigger(day_of_week='mon', hour=0, minute=0),
-            'every_12h': CronTrigger(hour='*/12', minute=0),
-            'every_6h': CronTrigger(hour='*/6', minute=0),
-            'every_hour': CronTrigger(minute=0),
+            'daily': dict(hour=0, minute=0),
+            'weekly': dict(day_of_week='mon', hour=0, minute=0),
+            'every_12h': dict(hour='*/12', minute=0),
+            'every_6h': dict(hour='*/6', minute=0),
+            'every_hour': dict(minute=0),
         }
 
-        trigger = presets.get(preset.lower())
-        if not trigger:
+        fields = presets.get(preset.lower())
+        if not fields:
             self.logger.error(f"Unknown preset: {preset}")
-
-        return trigger
+            return None
+        return CronTrigger(**fields, timezone=self.scheduler.timezone)
 
     def _cron_to_trigger(self, cron_expr: str) -> Optional[CronTrigger]:
         """
@@ -536,7 +567,7 @@ class JobManager:
             # Constructing CronTrigger manually with day_of_week='*' causes APScheduler
             # to apply OR logic between 'day' and 'day_of_week', so a schedule like
             # '0 0 1 * *' would fire every day instead of only on the 1st of the month.
-            return cron_trigger(cron_expr)
+            return cron_trigger(cron_expr, timezone=self.scheduler.timezone)
         except Exception as e:
             self.logger.error(f"Error parsing cron expression '{cron_expr}': {str(e)}")
             return None

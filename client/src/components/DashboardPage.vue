@@ -214,6 +214,7 @@ import { approvalEnabled } from '@/utils/requestApproval';
 import HomePage from './HomePage.vue';
 import { exportConfig, importConfig } from '@/api/api';
 import { REQUESTS_CHANGED } from '@/utils/requestEvents.js';
+import { calendarDate, setTimeZone } from '@/utils/dateUtils.js';
 import { readStorage, removeStorage } from '@/utils/storage.js';
 
 // Tabs load on first visit to keep the dashboard chunk small.
@@ -446,6 +447,9 @@ export default {
     // suggestions created by a job run in the meantime show up too.
     activeTab() {
       this.loadRequestCount();
+    },
+    'config.TIMEZONE'(zone) {
+      if (zone) setTimeZone(zone);
     },
     'config.ENABLE_VISUAL_EFFECTS': {
       immediate: true,
@@ -817,7 +821,7 @@ export default {
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = `suggestarr-config-${new Date().toISOString().split('T')[0]}.json`;
+        link.download = `suggestarr-config-${calendarDate()}.json`;
         link.click();
         URL.revokeObjectURL(url);
       

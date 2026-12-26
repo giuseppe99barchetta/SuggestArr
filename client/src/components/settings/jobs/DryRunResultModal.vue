@@ -103,6 +103,7 @@
 </template>
 
 <script>
+import { formatDateTime } from '@/utils/dateUtils.js';
 import axios from 'axios';
 import AppDialog from '@/components/ui/AppDialog.vue';
 import TrailerPlayer from '@/components/TrailerPlayer.vue';
@@ -230,8 +231,7 @@ export default {
       return 'Filtered out';
     },
     formatCachedAt(ts) {
-      const d = new Date(ts);
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return formatDateTime(ts, undefined, { hour: '2-digit', minute: '2-digit' });
     },
   },
 };

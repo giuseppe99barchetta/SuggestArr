@@ -10,18 +10,15 @@ class _StatsCursor:
     def __init__(self):
         self._one = None
         self._many = []
+        self.period_totals = iter((2, 5, 9))
 
     def execute(self, query, _params=()):
         if 'FROM pending_requests' in query:
             self._many = [('awaiting_approval', 1), ('queued', 3), ('submitted', 4)]
         elif 'FROM job_execution_history' in query:
             self._many = [('completed', 6), ('failed', 1)]
-        elif "DATE(requested_at) = DATE('now')" in query:
-            self._one = (2,)
-        elif "strftime('%w', 'now')" in query:
-            self._one = (5,)
-        elif "strftime('%Y-%m', requested_at)" in query:
-            self._one = (9,)
+        elif 'BETWEEN' in query:
+            self._one = (next(self.period_totals),)
         elif 'FROM requests' in query:
             self._one = (20,)
 

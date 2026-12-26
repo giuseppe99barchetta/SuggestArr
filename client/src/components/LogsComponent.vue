@@ -37,7 +37,7 @@
         <table class="w-full border-collapse font-mono text-xs">
           <thead class="sticky top-0 z-[1] bg-panel-2 text-left font-sans text-[0.6875rem] font-bold uppercase tracking-wider text-ink-4">
             <tr>
-              <th class="whitespace-nowrap px-4 py-2.5 font-bold">Time</th>
+              <th class="whitespace-nowrap px-4 py-2.5 font-bold">Time ({{ timeZone }})</th>
               <th class="px-2 py-2.5 font-bold">Level</th>
               <th class="px-2 py-2.5 font-bold max-sm:hidden">Source</th>
               <th class="w-full px-2 py-2.5 font-bold">Message</th>
@@ -73,6 +73,7 @@
 import PageHeader from '@/components/ui/PageHeader.vue';
 import axios from 'axios';
 import { parseLogs } from '@/utils/logs.js';
+import { getTimeZone } from '@/utils/dateUtils.js';
 import { copyText } from '@/utils/clipboard.js';
 
 const BATCH_SIZE = 100;
@@ -115,6 +116,7 @@ export default {
     };
   },
   computed: {
+    timeZone: getTimeZone,
     filteredLogs() {
       const text = this.filterText.trim().toLowerCase();
       if (!text && !this.selectedSeverity) return this.logs;

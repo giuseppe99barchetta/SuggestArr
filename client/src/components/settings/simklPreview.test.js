@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { setTimeZone } from '../../utils/dateUtils.js';
 import { formatWatchedDate } from './simklPreview.js';
 
 test('a real watch date is rendered', () => {
   assert.equal(
     formatWatchedDate(1778793765),
-    new Date(1778793765 * 1000).toLocaleDateString(),
+    new Date(1778793765 * 1000).toLocaleDateString(undefined, { timeZone: 'UTC' }),
   );
 });
 
@@ -28,6 +29,16 @@ test('a non-numeric timestamp renders as nothing', () => {
 test('a numeric string timestamp is accepted', () => {
   assert.equal(
     formatWatchedDate('1778793765'),
-    new Date(1778793765 * 1000).toLocaleDateString(),
+    new Date(1778793765 * 1000).toLocaleDateString(undefined, { timeZone: 'UTC' }),
+  );
+});
+
+test('watch dates follow the system timezone across midnight', (t) => {
+  t.after(() => setTimeZone('UTC'));
+  setTimeZone('America/Los_Angeles');
+  const timestamp = Date.UTC(2026, 4, 15, 1);
+  assert.equal(
+    formatWatchedDate(timestamp / 1000),
+    new Date(timestamp).toLocaleDateString(undefined, { timeZone: 'America/Los_Angeles' }),
   );
 });

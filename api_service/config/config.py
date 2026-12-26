@@ -8,6 +8,7 @@ import json
 import uuid
 import copy
 import threading
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from croniter import croniter
 from api_service.config.logger_manager import LoggerManager
 
@@ -57,6 +58,7 @@ def _cache_config(config: dict, generation: int):
     with _CONFIG_CACHE_LOCK:
         if generation == _CONFIG_GENERATION:
             _CONFIG_CACHE = copy.deepcopy(config)
+            LoggerManager.time_zone = get_timezone(config)
 
 
 def replace_config_file(write):
@@ -204,6 +206,11 @@ def load_env_vars(force_reload: bool = False):
         resolved_config = {key: config_data.get(key, default_value()) for key, default_value in get_default_values().items()}
         # Parse JSON string fields
         resolved_config = _parse_json_fields(resolved_config)
+        try:
+            get_timezone(resolved_config)
+        except ValueError:
+            logger.warning("Invalid TIMEZONE in config.yaml. Using UTC.")
+            resolved_config['TIMEZONE'] = 'UTC'
         resolved_config = _normalize_llm_settings(resolved_config)
         resolved_config = merge_db_integrations_into_flat(resolved_config)
         # Configs created before the setup flag existed are complete when their required values are.
@@ -268,6 +275,7 @@ def get_default_values():
         'EXCLUDE_REQUESTED': lambda: True,
         'SETUP_COMPLETED': lambda: False,
         'LOG_LEVEL': lambda: 'INFO',
+        'TIMEZONE': lambda: 'UTC',
         'ENABLE_ADVANCED_ALGORITHM': lambda: False,
         'ENABLE_SOCIAL_FEATURES': lambda: False,
         'ENABLE_DEBUG_MODE': lambda: False,
@@ -508,6 +516,18 @@ def validate_request_backend(new_config, current_config=None):
                 raise ValueError(f'Choose a default quality profile and root folder for {service.capitalize()}.')
 
 
+def get_timezone(config_data=None) -> ZoneInfo:
+    """Resolve the installation's IANA timezone, validating a supplied config before saving."""
+    config = load_env_vars() if config_data is None else config_data
+    name = config.get('TIMEZONE', 'UTC')
+    try:
+        if not isinstance(name, str) or name in ('localtime', 'posixrules') or name.startswith(('posix/', 'right/')):
+            raise ValueError
+        return ZoneInfo(name)
+    except (ValueError, ZoneInfoNotFoundError, OSError):
+        raise ValueError("Choose a valid IANA timezone such as UTC or America/Los_Angeles.") from None
+
+
 def validate_cron_times(config_data):
     """Raise ValueError when ``CRON_TIMES`` is neither a known preset nor a valid cron expression."""
     cron_times = config_data.get('CRON_TIMES', '0 0 * * *')
@@ -535,6 +555,7 @@ def save_env_vars(config_data):
             config_data[key] = normalize_base_url(config_data[key])
     logger.debug("Saving environment variables to config.yaml")
     validate_cron_times(config_data)
+    get_timezone(config_data)
 
     try:
         # Prepare environment variables to be saved
@@ -602,7 +623,7 @@ def get_config_sections():
                            'FILTER_LANGUAGE', 'FILTER_NUM_SEASONS', 'FILTER_STREAMING_SERVICES',
                            'FILTER_REGION_PROVIDER', 'EXCLUDE_DOWNLOADED', 'EXCLUDE_REQUESTED',
                            'FILTER_MIN_RUNTIME', 'FILTER_INCLUDE_TVOD', 'REQUEST_FIRST_SEASON_ONLY'],
-        'advanced': ['SELECTED_USERS', 'LOG_LEVEL',
+        'advanced': ['SELECTED_USERS', 'LOG_LEVEL', 'TIMEZONE',
                      'ENABLE_ADVANCED_ALGORITHM', 'ENABLE_SOCIAL_FEATURES',
                      'ENABLE_DEBUG_MODE', 'ENABLE_PERFORMANCE_MONITORING', 'ENABLE_VISUAL_EFFECTS',
                      'ENABLE_STATIC_BACKGROUND', 'STATIC_BACKGROUND_COLOR',

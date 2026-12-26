@@ -13,6 +13,7 @@ from api_service.config.config import (
     INTEGRATION_TO_FLAT,
     get_config_values,
     get_default_values,
+    get_timezone,
     invalidate_config_cache,
     load_env_vars,
     save_env_vars,
@@ -462,6 +463,7 @@ class ConfigService:
                     prospective[flat_key] = service_cfg[field]
         if settings:
             validate_cron_times(prospective)
+            get_timezone(prospective)
         validate_request_backend({**get_config_values(), **prospective}, current_config)
 
         # Snapshot what the writes below can change, to restore it if one fails.

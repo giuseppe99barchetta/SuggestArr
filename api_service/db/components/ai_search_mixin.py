@@ -3,14 +3,11 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 
+from api_service.config.config import get_timezone
+
 
 def _wall_clock(value) -> Optional[datetime]:
-    """Read a database time (datetime or SQLite text) as a naive wall-clock time.
-
-    The time zone is dropped without converting: ``requested_at`` is written by the
-    database's own CURRENT_TIMESTAMP, so comparing it with that same clock's "now"
-    keeps day, week and month boundaries in the database's time zone on every engine.
-    """
+    """Read a database time as a naive datetime. All database sessions use UTC."""
     if isinstance(value, str):
         try:
             value = datetime.fromisoformat(value.strip()[:19])
@@ -19,24 +16,27 @@ def _wall_clock(value) -> Optional[datetime]:
     return value.replace(tzinfo=None) if isinstance(value, datetime) else None
 
 
-def period_starts(now: datetime) -> Dict[str, tuple]:
-    """Start of the current and the previous day, week (Monday) and month.
+def period_starts(now: datetime, zone=timezone.utc) -> Dict[str, tuple]:
+    """Return naive UTC bounds for the current and previous local day, week and month.
 
-    :param now: Current time on the database clock.
-    :return: Dict of stat key to ``(current_start, previous_start)``.
+    :param now: Naive UTC reference time, on the same clock as requested_at.
+    :param zone: Installation timezone. Compute each midnight separately across DST changes.
     """
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    local = now.replace(tzinfo=timezone.utc).astimezone(zone)
+    today = local.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
     week = today - timedelta(days=today.weekday())
     month = today.replace(day=1)
     previous_month = (month - timedelta(days=1)).replace(day=1)
-    return {
+    periods = {
         'today': (today, today - timedelta(days=1)),
         'this_week': (week, week - timedelta(days=7)),
         'this_month': (month, previous_month),
     }
+    return {key: tuple(bound.astimezone(timezone.utc).replace(tzinfo=None) for bound in bounds)
+            for key, bounds in periods.items()}
 
 
-def period_counts(timestamps, now: datetime) -> Dict[str, Dict[str, int]]:
+def period_counts(timestamps, now: datetime, zone=timezone.utc) -> Dict[str, Dict[str, int]]:
     """Count requests in the current day, week and month, and in the previous ones.
 
     Comparing a half-finished week with a whole previous week would always look like a
@@ -48,7 +48,7 @@ def period_counts(timestamps, now: datetime) -> Dict[str, Dict[str, int]]:
         'today', 'this_week' and 'this_month'.
     """
     current, previous = {}, {}
-    for key, (start, previous_start) in period_starts(now).items():
+    for key, (start, previous_start) in period_starts(now, zone).items():
         # Both windows include their "now", so a request exactly one period ago counts.
         same_point = previous_start + (now - start)
         current[key] = sum(1 for moment in timestamps if start <= moment <= now)
@@ -386,14 +386,15 @@ class AiSearchMixin:
             # the database's own, which is also what wrote requested_at.
             cursor.execute("SELECT CURRENT_TIMESTAMP")
             now = _wall_clock(cursor.fetchone()[0])
-            since = min(previous for _, previous in period_starts(now).values())
+            zone = get_timezone()
+            since = min(previous for _, previous in period_starts(now, zone).values())
             ph = '%s' if self.db_type in ['mysql', 'mariadb', 'postgres'] else '?'
             cursor.execute(
                 f"SELECT requested_at FROM requests WHERE requested_by = 'SuggestArr' AND requested_at >= {ph}",
                 (since.strftime('%Y-%m-%d %H:%M:%S'),),
             )
             moments = [moment for moment in (_wall_clock(row[0]) for row in cursor.fetchall()) if moment]
-            counts = period_counts(moments, now)
+            counts = period_counts(moments, now, zone)
 
             return {
                 "total": total,

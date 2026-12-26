@@ -25,6 +25,7 @@
       </button>
     </div>
 
+    <p class="m-0 text-xs text-ink-4">Schedules use {{ timeZone }}.</p>
     <p v-if="localValue.type === 'preset'" class="m-0 text-xs text-ink-4">{{ presetDescription }}</p>
 
     <!-- Custom Cron Input -->
@@ -64,6 +65,7 @@
 </template>
 
 <script>
+import { getTimeZone } from '@/utils/dateUtils.js';
 export default {
   name: 'SchedulePicker',
   props: {
@@ -108,6 +110,7 @@ export default {
     };
   },
   computed: {
+    timeZone: getTimeZone,
     presetDescription() {
       return this.presets.find(p => p.value === this.localValue.value)?.description || '';
     },

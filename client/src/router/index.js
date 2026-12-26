@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import axios from "axios";
+import { setTimeZone } from "@/utils/dateUtils.js";
 import { useAuth, setAuthRouter, initializeAuthReady, markAuthReady, waitForAuthReady } from "@/composables/useAuth";
 import { readStorage, removeStorage } from "@/utils/storage.js";
 
@@ -57,6 +58,7 @@ async function checkSetupStatus() {
       timeout: 10000,
     })
     .then((response) => {
+      setTimeZone(response.data.timezone);
       _statusCache = response.data;
       _statusCacheTimestamp = now;
       return response.data;

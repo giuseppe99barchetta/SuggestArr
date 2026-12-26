@@ -229,7 +229,7 @@
       @close="closeModal"
     >
       <template #badges>
-        <span v-if="selectedSource.requested_at" class="rounded-md bg-raised px-2 py-1 text-ink-2" :title="new Date(selectedSource.requested_at).toLocaleString()"><i aria-hidden="true" class="fas fa-clock"></i> Requested {{ formatDate(selectedSource.requested_at) }}</span>
+        <span v-if="selectedSource.requested_at" class="rounded-md bg-raised px-2 py-1 text-ink-2" :title="formatDateTime(selectedSource.requested_at)"><i aria-hidden="true" class="fas fa-clock"></i> Requested {{ formatDate(selectedSource.requested_at) }}</span>
         <span v-if="selectedSource.source_origin === 'trakt_history'" class="rounded-md bg-raised px-2 py-1 text-ink-2"><i aria-hidden="true" class="fas fa-history"></i> Trakt history</span>
         <span v-if="selectedSource.source_origin === 'simkl_history'" class="rounded-md bg-raised px-2 py-1 text-ink-2"><i aria-hidden="true" class="icon-simkl"></i> Simkl history</span>
         <span v-if="selectedSource.source_origin === 'floppy_history'" class="rounded-md bg-raised px-2 py-1 text-ink-2"><i aria-hidden="true" class="fas fa-floppy-disk"></i> Floppy history</span>
@@ -308,7 +308,7 @@ import MediaGridSkeleton from '@/components/ui/MediaGridSkeleton.vue';
 import StreamingProviderBadges from '@/components/ui/StreamingProviderBadges.vue';
 import MediaDetailsModal from './MediaDetailsModal.vue';
 import { loadWatchProvidersBatch, watchProviderKey } from '@/api/tmdbApi.js';
-import { formatDate } from '@/utils/dateUtils.js';
+import { formatDate, formatDateTime, parseTimestamp } from '@/utils/dateUtils.js';
 import { getRequestSourceVisual } from '@/utils/jobTypeVisuals.js';
 import { getAiSearchRequests } from '@/api/api.js';
 import { PROGRESS_OPTIONS } from '@/utils/mediaStatus.js';
@@ -644,6 +644,7 @@ export default {
     },
 
     formatDate,
+    formatDateTime,
     feedbackKey(request) {
       return request._workflowSuggestionId
         ? `workflow:${request._workflowSuggestionId}`
@@ -740,7 +741,7 @@ export default {
     /** Most recent request date among a watched title's suggestions. */
     latestRequestDate(source) {
       return source.requests.reduce((latest, request) => (
-        request.requested_at && (!latest || request.requested_at > latest) ? request.requested_at : latest
+        request.requested_at && (!latest || parseTimestamp(request.requested_at) > parseTimestamp(latest)) ? request.requested_at : latest
       ), null);
     },
 

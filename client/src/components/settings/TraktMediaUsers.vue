@@ -147,6 +147,7 @@
 </template>
 
 <script>
+import { formatCalendarDate } from '@/utils/dateUtils.js';
 import {
   listTraktMediaUsers,
   getMyTraktStatus,
@@ -396,9 +397,8 @@ export default {
       return `${item.media_type || 'unknown'}:${item.tmdb_id || item.title}:${item.watched_at || ''}`;
     },
     formatPreviewDate(ts) {
-      const date = new Date(Number(ts) * 1000);
-      if (Number.isNaN(date.getTime())) return '';
-      return date.toLocaleDateString();
+      const formatted = formatCalendarDate(Number(ts) * 1000);
+      return formatted === 'N/A' ? '' : formatted;
     },
   },
 };

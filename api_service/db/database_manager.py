@@ -112,6 +112,7 @@ class DatabaseManager(IntegrationMixin, RequestMixin, MetadataMixin, RequestQueu
                     user=self.env_vars['DB_USER'],
                     password=self.env_vars['DB_PASSWORD'],
                     dbname=self.env_vars['DB_NAME'],
+                    options='-c timezone=UTC',  # CURRENT_TIMESTAMP must match naive UTC values.
                     connect_timeout=30
                 )
                 conn.autocommit = False
@@ -122,6 +123,7 @@ class DatabaseManager(IntegrationMixin, RequestMixin, MetadataMixin, RequestQueu
                     user=self.env_vars['DB_USER'],
                     password=self.env_vars['DB_PASSWORD'],
                     database=self.env_vars['DB_NAME'],
+                    time_zone='+00:00',
                     connection_timeout=30,
                     autocommit=False
                 )

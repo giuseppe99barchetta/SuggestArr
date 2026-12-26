@@ -1,4 +1,5 @@
 from copy import deepcopy
+from datetime import datetime, timezone
 from pathlib import Path
 import secrets
 import time
@@ -8,7 +9,8 @@ from flask import Blueprint, Response, jsonify, g, request
 
 from api_service.auth.limiter import limiter
 from api_service.auth.middleware import require_role
-from api_service.config.config import load_env_vars
+from api_service.config.config import get_timezone, load_env_vars
+from api_service.db.components.ai_search_mixin import period_starts
 from api_service.db.database_manager import DatabaseManager
 from api_service.db.job_repository import JobRepository
 from api_service.jobs.job_manager import JobBusyError, JobManager
@@ -334,41 +336,20 @@ def _request_statistics(db, users=None):
         params.extend(users)
     base_where = ' AND '.join(where)
 
-    date_conditions = {
-        'sqlite': {
-            'today': "DATE(requested_at) = DATE('now')",
-            'this_week': "DATE(requested_at) >= DATE('now', '-' || ((CAST(strftime('%w', 'now') AS INTEGER) + 6) % 7) || ' days')",
-            'this_month': "strftime('%Y-%m', requested_at) = strftime('%Y-%m', 'now')",
-        },
-        'postgres': {
-            'today': 'DATE(requested_at) = CURRENT_DATE',
-            'this_week': "DATE(requested_at) >= DATE_TRUNC('week', CURRENT_DATE)",
-            'this_month': "DATE_TRUNC('month', requested_at) = DATE_TRUNC('month', CURRENT_DATE)",
-        },
-        'mysql': {
-            'today': 'DATE(requested_at) = CURDATE()',
-            'this_week': 'DATE(requested_at) >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY)',
-            'this_month': 'YEAR(requested_at) = YEAR(CURDATE()) AND MONTH(requested_at) = MONTH(CURDATE())',
-        },
-        'mariadb': {
-            'today': 'DATE(requested_at) = CURDATE()',
-            'this_week': 'DATE(requested_at) >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY)',
-            'this_month': 'YEAR(requested_at) = YEAR(CURDATE()) AND MONTH(requested_at) = MONTH(CURDATE())',
-        },
-    }.get(db.db_type, {})
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    periods = period_starts(now, get_timezone())
+    # SQLite mixes SQL timestamps (space) with ISO values (T). Compare both in the same format.
+    window = ("datetime(requested_at) BETWEEN datetime(?) AND datetime(?)" if db.db_type == 'sqlite'
+              else f"requested_at BETWEEN {ph} AND {ph}")
 
     with db.get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute(f"SELECT COUNT(*) FROM requests WHERE {base_where}", tuple(params))
         stats = {'total': cursor.fetchone()[0]}
-        for period in ('today', 'this_week', 'this_month'):
-            condition = date_conditions.get(period)
-            if not condition:
-                stats[period] = stats['total']
-                continue
+        for period, (start, _) in periods.items():
             cursor.execute(
-                f"SELECT COUNT(*) FROM requests WHERE {base_where} AND {condition}",
-                tuple(params),
+                f"SELECT COUNT(*) FROM requests WHERE {base_where} AND {window}",
+                (*params, start, now),
             )
             stats[period] = cursor.fetchone()[0]
     return stats

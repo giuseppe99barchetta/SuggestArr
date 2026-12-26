@@ -14,6 +14,8 @@ Example:
 import os
 import logging
 import sys
+import time
+from datetime import datetime, timezone
 from concurrent_log_handler import ConcurrentRotatingFileHandler
 
 class LoggerManager:
@@ -21,6 +23,9 @@ class LoggerManager:
     LoggerManager is responsible for configuring and managing loggers throughout the application.
     It provides a centralized way to set up logging with custom levels, formats, and handlers.
     """
+
+    # Shared by existing handlers. Loading the config inside a formatter would recurse into logging.
+    time_zone = timezone.utc
 
     @staticmethod
     def get_logger(name: str, max_bytes=5 * 1024 * 1024, backup_count=5, log_file=None):
@@ -71,10 +76,14 @@ class LoggerManager:
             file_handler = ConcurrentRotatingFileHandler(log_file, maxBytes=max_bytes, backupCount=backup_count, encoding='utf-8')
             file_handler.setLevel(logging.DEBUG)  # Set to DEBUG to capture all levels, let logger filter
 
-            # Create a logging format
-            formatter = logging.Formatter('%(asctime)s - %(name)-20s - %(levelname)-5s - %(message)s')
-            console_handler.setFormatter(formatter)
-            file_handler.setFormatter(formatter)
+            log_format = '%(asctime)s - %(name)-20s - %(levelname)-5s - %(message)s'
+            console_format = logging.Formatter(log_format)
+            console_format.converter = lambda ts: datetime.fromtimestamp(ts, LoggerManager.time_zone).timetuple()
+            console_handler.setFormatter(console_format)
+            # Like database timestamps, log files remain UTC so the viewer can re-render older entries.
+            file_format = logging.Formatter(log_format)
+            file_format.converter = time.gmtime
+            file_handler.setFormatter(file_format)
 
             # Add both handlers to the logger
             logger.addHandler(console_handler)

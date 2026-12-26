@@ -5,6 +5,7 @@ users. Only successful, canonical SuggestArr requests can seed it.
 """
 from datetime import datetime, timedelta, timezone
 
+from api_service.config.config import get_timezone
 from api_service.services.recap_badges import LedgerTitle, build_badges
 
 
@@ -157,7 +158,7 @@ class RecapRepository:
             posters = [{'tmdb_id': row.tmdb_id, 'media_type': row.media_type, 'poster_path': row.poster_path,
                         'title': row.title, 'rating': row.rating} for row in ranked[:4]]
         tracking = watch_provider(env) is not None
-        badges, next_badge, streak = build_badges(rows, scope, now, tracking)
+        badges, next_badge, streak = build_badges(rows, scope, now, tracking, get_timezone(env))
         total = len(rows)
         watched = sum(row.watched_at is not None for row in rows)
         first = min((row.requested_at for row in rows), default=None)

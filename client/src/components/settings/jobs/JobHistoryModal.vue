@@ -39,7 +39,7 @@
           <span class="h-2.5 w-2.5 rounded-full" :class="statusTone(exec.status).dot" :title="statusTone(exec.status).label"></span>
           <span class="min-w-0">
             <span class="block truncate font-semibold text-ink">{{ exec.job_name }}</span>
-            <span class="block text-xs text-ink-3">{{ formatDate(exec.started_at) }} · {{ formatDuration(exec) }}</span>
+            <span class="block text-xs text-ink-3">{{ formatDateTime(exec.started_at) }} · {{ formatDuration(exec) }}</span>
           </span>
           <span class="flex items-center gap-3 text-right text-[0.8125rem]">
             <span v-if="exec.status === 'failed'" class="font-semibold text-bad">Failed</span>
@@ -74,6 +74,7 @@
 </template>
 
 <script>
+import { formatDateTime, parseTimestamp } from '@/utils/dateUtils.js';
 import AppDialog from '@/components/ui/AppDialog.vue';
 import { copyText } from '@/utils/clipboard.js';
 
@@ -142,14 +143,12 @@ export default {
     toggle(id) {
       this.expandedId = this.expandedId === id ? null : id;
     },
-    formatDate(dateStr) {
-      return dateStr ? new Date(dateStr).toLocaleString() : 'N/A';
-    },
+    formatDateTime,
     formatDuration(exec) {
       if (!exec.started_at || !exec.finished_at) {
         return exec.status === 'running' ? 'in progress' : '—';
       }
-      const durationMs = new Date(exec.finished_at) - new Date(exec.started_at);
+      const durationMs = parseTimestamp(exec.finished_at) - parseTimestamp(exec.started_at);
       if (durationMs < 1000) return `${durationMs}ms`;
       if (durationMs < 60000) return `${Math.round(durationMs / 1000)}s`;
       const mins = Math.floor(durationMs / 60000);
