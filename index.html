@@ -20,7 +20,7 @@
   <meta property="og:image" content="https://giuseppe99barchetta.github.io/SuggestArr/assets/og.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="SuggestArr: recommendations from what you watch, sent to Seer">
+  <meta property="og:image:alt" content="SuggestArr: You watch. Your library fills itself. Works with Jellyfin, Plex and Emby.">
   <meta name="twitter:card" content="summary_large_image">
 
   <link rel="icon" href="favicon.ico" sizes="any">
@@ -54,11 +54,11 @@
       </a>
       <nav aria-label="Main">
         <ul class="nav">
-          <li><a href="#how">How it works</a></li>
-          <li><a href="#features">Features</a></li>
+          <li class="nav-wide"><a href="#how">How it works</a></li>
+          <li class="nav-wide"><a href="#features">Features</a></li>
           <li><a href="#install">Install</a></li>
-          <li><a href="#faq">FAQ</a></li>
-          <li><a href="#releases">Releases</a></li>
+          <li class="nav-wide"><a href="#faq">FAQ</a></li>
+          <li class="nav-wide"><a href="#releases">Releases</a></li>
           <li><a href="https://github.com/giuseppe99barchetta/SuggestArr">GitHub</a></li>
         </ul>
       </nav>
@@ -67,33 +67,58 @@
 
   <main id="main" tabindex="-1">
     <section class="hero wrap" id="top" aria-labelledby="hero-title">
-      <p class="eyebrow">Free, open source, self-hosted</p>
-      <h1 id="hero-title">Recommendations from what you watch, requested automatically.</h1>
-      <p class="lead">SuggestArr reads watch history from Jellyfin, Plex or Emby, finds similar titles with TMDb or an AI model, and requests them through Seer or straight to Radarr and Sonarr.</p>
-      <div class="actions">
-        <a class="btn btn-primary" href="#install">Install with Docker</a>
-        <a class="btn btn-ghost" href="https://github.com/giuseppe99barchetta/SuggestArr">
-          <svg aria-hidden="true" viewBox="0 0 16 16" width="18" height="18"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-          View on GitHub
-        </a>
+      <div class="hero-text">
+        <h1 id="hero-title">You watch.<br>Your library <span class="accent">fills itself.</span></h1>
+        <p class="lead">SuggestArr reads your Jellyfin, Plex or Emby history, finds similar titles, and requests them through Seer or straight to Radarr and Sonarr.</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="#install">Install with Docker</a>
+          <a class="btn btn-ghost" href="https://github.com/giuseppe99barchetta/SuggestArr">
+            <svg aria-hidden="true" viewBox="0 0 16 16" width="18" height="18"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+            View on GitHub
+          </a>
+        </div>
+        <p class="hero-note">Free, open source, and runs on your own server.</p>
       </div>
-      <figure class="shot shot-hero">
-        <img src="assets/home.webp" width="1440" height="900" fetchpriority="high" alt="SuggestArr home dashboard with request counts, a viewing recap and suggestions waiting for approval">
-      </figure>
+      <ul class="picks" role="list" aria-label="Example picks and the watched title each one came from">
+        <li class="pick">
+          <img src="assets/pick-dune.webp" width="247" height="370" alt="">
+          <div class="pick-text">
+            <p class="pick-seed">You watched Arrival</p>
+            <p class="pick-title">Dune: Part Two</p>
+            <p class="pick-status is-ready">Available to watch</p>
+          </div>
+        </li>
+        <li class="pick">
+          <img src="assets/pick-severance.webp" width="247" height="370" alt="">
+          <div class="pick-text">
+            <p class="pick-seed">You watched Mr. Robot</p>
+            <p class="pick-title">Severance</p>
+            <p class="pick-status">Downloading</p>
+          </div>
+        </li>
+        <li class="pick">
+          <img src="assets/pick-oppenheimer.webp" width="247" height="370" alt="" loading="lazy">
+          <div class="pick-text">
+            <p class="pick-seed">You watched Dunkirk</p>
+            <p class="pick-title">Oppenheimer</p>
+            <p class="pick-status">Requested in Seer</p>
+          </div>
+        </li>
+      </ul>
     </section>
 
     <section class="band" id="how" aria-labelledby="how-title">
       <div class="wrap">
         <h2 id="how-title">How it works</h2>
         <p class="section-lead">Three steps, on the schedule you choose.</p>
-        <ol class="steps">
+        <ol class="steps" role="list">
           <li>
             <h3>Watch</h3>
-            <p>Reads what each user recently watched on Jellyfin, Plex or Emby, plus Trakt, Simkl or imported history.</p>
+            <p>Reads what each user recently watched on Jellyfin, Plex or Emby, plus Trakt, Simkl, Floppy or imported history.</p>
           </li>
           <li>
             <h3>Suggest</h3>
-            <p>Finds similar titles on TMDb, or asks an AI model that explains each pick. Filters skip what you already stream or don't want.</p>
+            <p>Finds similar titles on TMDb, or asks an AI model that explains each pick. Filters skip what you already stream or don’t want.</p>
           </li>
           <li>
             <h3>Request</h3>
@@ -105,143 +130,185 @@
 
     <section class="wrap section" id="features" aria-labelledby="features-title">
       <h2 id="features-title">Features</h2>
-      <ul class="features">
+      <ul class="showcase" role="list">
         <li>
+          <figure class="shot">
+            <a class="crop crop-home" href="assets/home.webp" aria-label="Open the Approve or automate screenshot"><img src="assets/home.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Suggestions waiting for approval on the home page, each with the watched title behind it"></a>
+          </figure>
+          <h3>Approve or automate</h3>
+          <p>Let requests go out on their own, or hold each suggestion until you approve it.</p>
+        </li>
+        <li>
+          <figure class="shot">
+            <a class="crop crop-ai" href="assets/ai-search.webp" aria-label="Open the AI Search screenshot"><img src="assets/ai-search.webp" width="1440" height="900" loading="lazy" decoding="async" alt="AI Search results for a plain-language request"></a>
+          </figure>
           <h3>AI Search</h3>
           <p>Describe what you feel like watching in plain language and request a result in one click.</p>
         </li>
         <li>
-          <h3>Approval and control</h3>
-          <p>Approve suggestions before they are sent, pause jobs while requests or downloads are still pending, and auto-decline stale Seerr requests.</p>
+          <figure class="shot">
+            <a class="crop crop-jobs" href="assets/jobs.webp" aria-label="Open the Scheduled jobs screenshot"><img src="assets/jobs.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Scheduled jobs, with their last run and next run"></a>
+          </figure>
+          <h3>Scheduled jobs</h3>
+          <p>Each job runs on its own schedule. Pause it while earlier requests or downloads are still pending.</p>
         </li>
         <li>
-          <h3>Cleanup</h3>
-          <p>Removes old requests SuggestArr made that nobody added to favorites. In real mode it also deletes their media files, through Seer or directly in Radarr and Sonarr. Off and in dry-run mode by default.</p>
-        </li>
-        <li>
-          <h3>List import</h3>
-          <p>Import public lists from MDBList or Trakt, once or on a schedule.</p>
-        </li>
-        <li>
-          <h3>Notifications and ratings</h3>
-          <p>Discord, Telegram and ntfy notifications, with the reason behind each AI pick, plus one-tap rating prompts and shareable recaps.</p>
-        </li>
-        <li>
-          <h3>Built to self-host</h3>
-          <p>A web UI with a setup wizard, schedules and live logs. SQLite, PostgreSQL or MySQL. A public REST API with Swagger UI.</p>
+          <figure class="shot">
+            <a class="crop crop-requests" href="assets/requests.webp" aria-label="Open the Request tracking screenshot"><img src="assets/requests.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Requests page listing titles sent to Seer, with posters and availability"></a>
+          </figure>
+          <h3>Request tracking</h3>
+          <p>See which watched title each request came from, who it is for, and whether it is ready to watch.</p>
         </li>
       </ul>
-    </section>
-
-    <section class="band" id="screens" aria-labelledby="screens-title">
-      <div class="wrap">
-        <h2 id="screens-title">Screenshots</h2>
-        <div class="gallery">
-          <figure class="shot">
-            <a href="assets/requests.webp"><img src="assets/requests.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Requests page listing titles sent to Seer, with posters and availability"></a>
-            <figcaption>Requests</figcaption>
-          </figure>
-          <figure class="shot">
-            <a href="assets/ai-search.webp"><img src="assets/ai-search.webp" width="1440" height="900" loading="lazy" decoding="async" alt="AI Search results for a plain-language request"></a>
-            <figcaption>AI Search</figcaption>
-          </figure>
-          <figure class="shot">
-            <a href="assets/jobs.webp"><img src="assets/jobs.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Scheduled jobs and their recent runs"></a>
-            <figcaption>Jobs</figcaption>
-          </figure>
-        </div>
-        <p class="note">Users in these screenshots are fictional. Titles, ratings and posters come from TMDb. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
-      </div>
-    </section>
-
-    <section class="wrap section" id="install" aria-labelledby="install-title">
-      <h2 id="install-title">Install</h2>
-      <div class="install">
+      <h3 class="more-title">Also included</h3>
+      <dl class="more">
         <div>
-          <h3>Docker Compose</h3>
-          <div class="code">
-            <button class="copy" type="button" data-copy="compose" hidden>Copy</button>
-<pre id="compose" tabindex="0" aria-label="docker-compose.yml"><code>services:
+          <dt>Cleanup</dt>
+          <dd>Removes old requests SuggestArr made that nobody added to favorites, with their media files. Off by default, and starts as a dry run.</dd>
+        </div>
+        <div>
+          <dt>Next season</dt>
+          <dd>Requests the next season of a show when people on your server get near the end of the current one. Off by default.</dd>
+        </div>
+        <div>
+          <dt>List import</dt>
+          <dd>Imports public lists from MDBList or Trakt, once or on a schedule.</dd>
+        </div>
+        <div>
+          <dt>Notifications</dt>
+          <dd>Discord, Telegram and ntfy, with the reason behind each AI pick.</dd>
+        </div>
+        <div>
+          <dt>Ratings and recaps</dt>
+          <dd>One-tap rating prompts on Telegram or Discord, and recaps you can share.</dd>
+        </div>
+        <div>
+          <dt>Your setup</dt>
+          <dd>SQLite, PostgreSQL or MySQL, live logs, and a public REST API with Swagger UI.</dd>
+        </div>
+      </dl>
+      <p class="note">Users in these screenshots are fictional. Titles, ratings and posters come from TMDb. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+    </section>
+
+    <section class="band" id="install" aria-labelledby="install-title">
+      <div class="wrap">
+        <h2 id="install-title">Install with Docker</h2>
+        <div class="install">
+          <ol class="install-steps" role="list">
+            <li>
+              <h3 id="step-save">Save this as <code>docker-compose.yml</code></h3>
+              <div class="code">
+                <button class="copy" type="button" data-copy="compose" aria-describedby="step-save" hidden>Copy</button>
+<pre id="compose" tabindex="0" role="region" aria-label="docker-compose.yml"><code>services:
   suggestarr:
     image: ciuse99/suggestarr:latest
     container_name: SuggestArr
     restart: always
     ports:
-      - "${SUGGESTARR_PORT:-5000}:${SUGGESTARR_PORT:-5000}"
+      - "5000:5000"
     volumes:
-      - ./config_files:/app/config/config_files
-    environment:
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-      - SUGGESTARR_PORT=${SUGGESTARR_PORT:-5000}</code></pre>
+      - ./config_files:/app/config/config_files</code></pre>
+              </div>
+            </li>
+            <li>
+              <h3 id="step-start">Start it</h3>
+              <div class="code">
+                <button class="copy" type="button" data-copy="up" aria-describedby="step-start" hidden>Copy</button>
+<pre id="up" tabindex="0" role="region" aria-label="Start command"><code>docker compose up -d</code></pre>
+              </div>
+            </li>
+            <li>
+              <h3>Open the setup wizard</h3>
+              <p>Go to <code>http://localhost:5000</code>, or use your server’s address if it runs on another machine.</p>
+            </li>
+          </ol>
+          <div class="install-side">
+            <h3>You need</h3>
+            <ul class="list">
+              <li>Docker, on amd64 or arm64</li>
+              <li>A free <a href="https://www.themoviedb.org/documentation/api">TMDb API key</a></li>
+              <li>Jellyfin, Plex or Emby</li>
+              <li><a href="https://github.com/seerr-team/seerr">Seer</a>, or Radarr v5+ and Sonarr v4+</li>
+              <li>Optional: an OpenAI-compatible model</li>
+            </ul>
+            <h3>Other ways to install</h3>
+            <ul class="list">
+              <li><a href="https://apps.truenas.com/catalog/suggestarr_community/">TrueNAS SCALE</a> community catalog</li>
+              <li><a href="https://github.com/giuseppe99barchetta/SuggestArr/blob/main/docs/INSTALLATION.md#unraid">Unraid</a> Community Applications</li>
+              <li><a href="https://github.com/giuseppe99barchetta/SuggestArr/blob/main/docs/INSTALLATION.md#source-install">From source</a> with Python 3</li>
+            </ul>
+            <p>The <a href="https://github.com/giuseppe99barchetta/SuggestArr/blob/main/docs/INSTALLATION.md">installation guide</a> covers ports, reverse proxy, authentication and backups. The image is also on <code>ghcr.io/giuseppe99barchetta/suggestarr</code>.</p>
           </div>
-          <p>Run <code>docker compose up -d</code>, open <code>http://localhost:5000</code> and follow the setup wizard. The image is also on <code>ghcr.io/giuseppe99barchetta/suggestarr</code>.</p>
-          <p class="status" role="status" aria-live="polite"></p>
+        </div>
+        <p class="visually-hidden status" role="status"></p>
+      </div>
+    </section>
+
+    <section class="wrap section" id="faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">Frequently asked questions</h2>
+      <dl class="faq">
+        <div>
+          <dt>Do I need Seer?</dt>
+          <dd>No. SuggestArr can request through Seer, straight to Radarr v5+ and Sonarr v4+, or both. Only auto-declining old pending requests still needs Seer.</dd>
         </div>
         <div>
-          <h3>You need</h3>
-          <ul class="list">
-            <li>Docker (or Python 3)</li>
-            <li>A free <a href="https://www.themoviedb.org/documentation/api">TMDb API key</a></li>
-            <li>Jellyfin, Plex or Emby</li>
-            <li><a href="https://github.com/seerr-team/seerr">Seer</a>, or Radarr v5+ and Sonarr v4+</li>
-            <li>Optional: an OpenAI-compatible model, PostgreSQL or MySQL</li>
-          </ul>
-          <h3>Other ways to install</h3>
-          <ul class="list">
-            <li><a href="https://apps.truenas.com/catalog/suggestarr_community/">TrueNAS SCALE</a> community catalog</li>
-            <li><a href="https://github.com/giuseppe99barchetta/SuggestArr/blob/main/docs/INSTALLATION.md#unraid">Unraid</a>: search for SuggestArr in Community Applications</li>
-            <li><a href="https://github.com/giuseppe99barchetta/SuggestArr/blob/main/docs/INSTALLATION.md">Installation guide</a>: source install, reverse proxy, authentication, backups</li>
-          </ul>
+          <dt>Do I need an AI model, and what does it cost?</dt>
+          <dd>No. Without one, suggestions come from TMDb, which only needs a free API key. With one, the cost depends on your provider. A local model such as Ollama or LM Studio costs nothing per request.</dd>
         </div>
-      </div>
+        <div>
+          <dt>What does the AI provider receive?</dt>
+          <dd>The titles each user recently watched, with their type and genres, and titles to leave out. A group AI Search also sends the names of the people you picked. With a local model, all of this stays on your network.</dd>
+        </div>
+        <div>
+          <dt>What does cleanup delete?</dt>
+          <dd>Nothing until you turn it on, and it starts in dry-run mode, listing what it would remove. In real mode it removes old requests SuggestArr made that nobody added to favorites, with their media files. A run that would delete a lot waits for an admin to confirm.</dd>
+        </div>
+      </dl>
     </section>
 
-    <section class="band" id="faq" aria-labelledby="faq-title">
+    <section class="band" id="releases" aria-labelledby="releases-title">
       <div class="wrap">
-        <h2 id="faq-title">Questions</h2>
-        <dl class="faq">
-          <div>
-            <dt>Do I need Seer?</dt>
-            <dd>No. SuggestArr can request through Seer, straight to Radarr v5+ and Sonarr v4+, or both. Only auto-declining old pending requests still needs Seer.</dd>
-          </div>
-          <div>
-            <dt>Do I need an AI model, and what does it cost?</dt>
-            <dd>No. Without one, suggestions come from TMDb, which only needs a free API key. With one, the cost depends on your provider. A local model such as Ollama or LM Studio costs nothing per request.</dd>
-          </div>
-          <div>
-            <dt>What does the AI provider receive?</dt>
-            <dd>The titles each user recently watched, with their type and genres, and titles to leave out. A group AI Search also sends the names of the people you picked. With a local model, all of this stays on your network.</dd>
-          </div>
-          <div>
-            <dt>What does cleanup delete?</dt>
-            <dd>Nothing until you turn it on, and it starts in dry-run mode, listing what it would remove. In real mode it removes old requests SuggestArr made that nobody added to favorites, with their media files. A run that would delete a lot waits for an admin to confirm.</dd>
-          </div>
-        </dl>
+        <h2 id="releases-title">Latest releases</h2>
+        <div id="release-list" class="releases"></div>
+        <p><a href="https://github.com/giuseppe99barchetta/SuggestArr/releases">All releases on GitHub</a></p>
       </div>
-    </section>
-
-    <section class="wrap section" id="releases" aria-labelledby="releases-title">
-      <h2 id="releases-title">Releases</h2>
-      <div id="release-list" class="releases"></div>
-      <p><a href="https://github.com/giuseppe99barchetta/SuggestArr/releases">All releases on GitHub</a></p>
     </section>
   </main>
 
   <dialog id="viewer" class="viewer" aria-label="Screenshot">
     <button class="viewer-close" type="button">Close</button>
-    <div class="viewer-frame"></div>
+    <div class="viewer-frame" tabindex="0"></div>
   </dialog>
 
   <footer class="site-footer">
-    <div class="wrap footer-row">
-      <ul class="footer-links">
-        <li><a href="https://github.com/giuseppe99barchetta/SuggestArr">GitHub</a></li>
-        <li><a href="https://hub.docker.com/r/ciuse99/suggestarr">Docker Hub</a></li>
-        <li><a href="https://discord.gg/JXwFd3PnXY">Discord</a></li>
-        <li><a href="https://ko-fi.com/ciuse99">Ko-fi</a></li>
-        <li><a href="https://buymeacoffee.com/suggestarr">Buy Me a Coffee</a></li>
-      </ul>
-      <p>© 2026 SuggestArr · MIT licence · Data from TMDb</p>
+    <div class="wrap">
+      <nav class="footer-nav" aria-label="Footer">
+        <div>
+          <h2>Docs</h2>
+          <ul role="list">
+            <li><a href="https://github.com/giuseppe99barchetta/SuggestArr/blob/main/docs/INSTALLATION.md">Installation guide</a></li>
+            <li><a href="https://github.com/giuseppe99barchetta/SuggestArr/blob/main/docs/FEATURES.md">Feature guide</a></li>
+            <li><a href="https://github.com/giuseppe99barchetta/SuggestArr/blob/main/docs/API.md">API</a></li>
+          </ul>
+        </div>
+        <div>
+          <h2>Project</h2>
+          <ul role="list">
+            <li><a href="https://github.com/giuseppe99barchetta/SuggestArr">GitHub</a></li>
+            <li><a href="https://hub.docker.com/r/ciuse99/suggestarr">Docker Hub</a></li>
+            <li><a href="https://github.com/giuseppe99barchetta/SuggestArr/issues">Report a bug</a></li>
+          </ul>
+        </div>
+        <div>
+          <h2>Community</h2>
+          <ul role="list">
+            <li><a href="https://discord.gg/JXwFd3PnXY">Discord</a></li>
+            <li><a href="https://ko-fi.com/ciuse99">Ko-fi</a></li>
+            <li><a href="https://buymeacoffee.com/suggestarr">Buy Me a Coffee</a></li>
+          </ul>
+        </div>
+      </nav>
+      <p>© 2026 SuggestArr · MIT license · Data from TMDb</p>
     </div>
   </footer>
 </body>

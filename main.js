@@ -137,24 +137,29 @@ function formatDate(iso) {
     : date.toLocaleDateString("en", { year: "numeric", month: "long", day: "numeric" });
 }
 
+// Version, date and the opening paragraph are always visible; the rest of the notes opens on demand.
 function releaseCard(release) {
   const tag = String(release.tag_name || "");
-  const details = el("details");
-  details.className = "release";
+  const card = el("article");
+  card.className = "release";
 
-  const summary = el("summary");
-  summary.append(el("span", tag));
-  summary.firstChild.className = "release-version";
+  const head = el("h3", tag);
+  head.className = "release-head release-version";
   const time = el("time", formatDate(release.published_at));
   time.className = "release-date";
-  if (time.textContent) time.dateTime = String(release.published_at);
-  summary.append(time);
+  if (time.textContent) {
+    time.dateTime = String(release.published_at);
+    head.append(" ", time);
+  }
+  card.append(head);
 
-  const body = el("div");
-  body.className = "release-body";
-  const title = el("h3", `Release ${tag}`);
-  title.className = "visually-hidden";
-  body.append(title, renderMarkdown(release.body || "No release notes."));
+  const notes = renderMarkdown(release.body || "No release notes.");
+  if (notes.firstElementChild?.tagName === "P") {
+    const intro = notes.firstElementChild;
+    intro.className = "release-intro";
+    card.append(intro);
+    if (notes.firstElementChild?.tagName === "HR") notes.firstElementChild.remove();
+  }
 
   const url = safeHttpsUrl(release.html_url);
   if (url && url.startsWith("https://github.com/")) {
@@ -163,10 +168,17 @@ function releaseCard(release) {
     const a = el("a", `${tag} on GitHub`);
     a.href = url;
     more.append(a);
-    body.append(more);
+    notes.append(more);
   }
-  details.append(summary, body);
-  return details;
+  if (notes.childElementCount) {
+    const details = el("details");
+    const body = el("div");
+    body.className = "release-body";
+    body.append(notes);
+    details.append(el("summary", `Full ${tag} notes`), body);
+    card.append(details);
+  }
+  return card;
 }
 
 async function loadReleases() {
@@ -194,14 +206,19 @@ function setUpCopy() {
   for (const button of document.querySelectorAll("[data-copy]")) {
     const source = document.getElementById(button.dataset.copy);
     if (!source) continue;
+    let timer;
     button.hidden = false;
     button.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(source.textContent);
+        button.textContent = "Copied";
         status.textContent = "Copied to the clipboard.";
       } catch {
+        button.textContent = "Not copied";
         status.textContent = "Could not copy. Select the text and copy it by hand.";
       }
+      clearTimeout(timer);
+      timer = setTimeout(() => { button.textContent = "Copy"; status.textContent = ""; }, 2500);
     });
   }
 }
@@ -225,7 +242,9 @@ function setUpViewer() {
       img.width = 1440;
       img.height = 900;
       frame.replaceChildren(img);
+      dialog.setAttribute("aria-label", img.alt || "Screenshot");
       dialog.showModal();
+      frame.scrollLeft = img.offsetWidth * 0.18; // phones: start past the app sidebar
     });
   }
 }
