@@ -968,6 +968,29 @@ class TestDiscoverParamsMapping(unittest.TestCase):
             'with_genres': '878',
         }))
 
+    def test_genre_filter_uses_tv_genres_for_shows(self):
+        service = _make_service()
+        cases = [
+            (['Sci-Fi'], [10765, 18], True),
+            (['Action'], [10759], True),
+            (['War'], [10768], True),
+            (['Drama'], [18], True),
+            (['Sci-Fi'], [35], False),
+            (['Thriller'], [18, 80], True),
+            (['Horror', 'Comedy'], [18], True),
+        ]
+        for genres, item_genres, expected in cases:
+            with self.subTest(genres=genres, item_genres=item_genres):
+                params = service._map_llm_discover_params({'genres': genres})
+                item = {'id': 1, 'title': 'Show', 'genre_ids': item_genres}
+                self.assertEqual(service._passes_tmdb_discover_params(item, 'tv', params), expected)
+
+    def test_genre_filter_keeps_movie_genres_for_movies(self):
+        service = _make_service()
+        params = service._map_llm_discover_params({'genres': ['Thriller']})
+        self.assertTrue(service._passes_tmdb_discover_params({'genre_ids': [53]}, 'movie', params))
+        self.assertFalse(service._passes_tmdb_discover_params({'genre_ids': [18]}, 'movie', params))
+
     def test_excludes_formatted_tv_result_before_year_range(self):
         service = _make_service()
         item = {
