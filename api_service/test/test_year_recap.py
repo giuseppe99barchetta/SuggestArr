@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from api_service.db.year_recap_repository import YearRecapRepository
+from api_service.db.year_recap_repository import YearRecapRepository, genre_distribution
 from api_service.services.year_recap import YearWatchActivity
 from api_service.test.test_recap import db, seed, ADMIN, USER, NOW, route_client  # noqa: F401
 
@@ -42,6 +42,12 @@ def test_genres_are_read_as_save_metadata_stores_them(db):
     data = yearly(db)
     assert data['genres'] == [{'label': 'Drama', 'percent': 67}, {'label': 'Science Fiction', 'percent': 33}]
     assert data['genreCoverage'] == 2
+
+
+def test_tied_genres_are_ordered_by_name():
+    genres, covered = genre_distribution(['18,80,9648'])
+    assert [genre['label'] for genre in genres] == ['Crime', 'Drama', 'Mystery']
+    assert covered == 1
 
 
 def test_utc_year_boundaries_and_future_records(db):

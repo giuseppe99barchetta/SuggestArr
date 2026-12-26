@@ -22,7 +22,8 @@ def genre_distribution(genre_values):
         if labels:
             covered += 1
             counts.update(labels)
-    ranked = counts.most_common()
+    # Labels arrive from a set, so break ties by name to keep the order stable between restarts.
+    ranked = sorted(counts.items(), key=lambda entry: (-entry[1], entry[0]))
     if len(ranked) > 4:
         ranked = ranked[:3] + [('Other', sum(count for _, count in ranked[3:]))]
     total = sum(count for _, count in ranked)
