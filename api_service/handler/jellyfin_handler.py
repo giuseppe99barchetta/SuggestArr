@@ -237,7 +237,8 @@ class JellyfinHandler(BaseMediaHandler):
 
     async def _request_llm_recommendation(self, media, item_type, source_obj, user):
         """Request a single LLM recommendation via Jellyfin."""
-        await self.request_similar_media([media], item_type, 1, source_obj, user)
+        is_anime = source_obj.get('_is_anime', False)
+        await self.request_similar_media([media], item_type, 1, source_obj, user, is_anime)
 
     async def request_similar_media(self, media_ids, media_type, max_items, source_tmdb_obj, user, is_anime=False):
         """

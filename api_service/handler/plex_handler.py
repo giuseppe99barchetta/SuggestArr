@@ -270,7 +270,8 @@ class PlexHandler(BaseMediaHandler):
     async def _request_llm_recommendation(self, media, item_type, source_obj, user=None):
         """Request a single LLM recommendation via Plex."""
         user_id = user.get("id") if isinstance(user, dict) else user
-        await self.request_similar_media([media], item_type, 1, source_obj, user_id=user_id)
+        is_anime = source_obj.get('_is_anime', False)
+        await self.request_similar_media([media], item_type, 1, source_obj, is_anime, user_id=user_id)
 
     async def request_similar_media(self, media_ids, media_type, max_items, source_tmdb_obj, is_anime=False, user_id=None):
         """
