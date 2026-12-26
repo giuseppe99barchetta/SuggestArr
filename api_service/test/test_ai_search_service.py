@@ -985,6 +985,14 @@ class TestDiscoverParamsMapping(unittest.TestCase):
                 item = {'id': 1, 'title': 'Show', 'genre_ids': item_genres}
                 self.assertEqual(service._passes_tmdb_discover_params(item, 'tv', params), expected)
 
+    def test_genre_filter_keeps_checking_similar_shows_for_a_mixed_request(self):
+        service = _make_service()
+        params = service._map_llm_discover_params({'genres': ['Horror', 'Comedy']})
+        talk_show = {'genre_ids': [10767]}
+        self.assertFalse(service._passes_tmdb_discover_params(talk_show, 'tv', params, 'tmdb_similar'))
+        self.assertTrue(service._passes_tmdb_discover_params({'genre_ids': [35]}, 'tv', params, 'tmdb_similar'))
+        self.assertTrue(service._passes_tmdb_discover_params({'genre_ids': [18]}, 'tv', params, 'ai_suggestion'))
+
     def test_genre_filter_keeps_movie_genres_for_movies(self):
         service = _make_service()
         params = service._map_llm_discover_params({'genres': ['Thriller']})

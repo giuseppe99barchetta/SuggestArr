@@ -732,6 +732,7 @@ class AiSearchService:
         item: Dict[str, Any],
         media_type: str,
         tmdb_discover_params: Dict[str, Any],
+        source: str = "",
     ) -> bool:
         """Apply mapped TMDb discover-style params to resolved search items."""
         if not tmdb_discover_params:
@@ -744,7 +745,8 @@ class AiSearchService:
                 if g.strip().isdigit()
             }
             if media_type == "tv":
-                allowed_genres = tv_genre_ids(allowed_genres)
+                # Similar titles were not picked for the query, so keep checking what TV can express.
+                allowed_genres = tv_genre_ids(allowed_genres, keep_known=source == "tmdb_similar")
             if allowed_genres:
                 item_genres = set(item.get("genre_ids") or [])
                 if not (item_genres & allowed_genres):
@@ -1010,7 +1012,8 @@ class AiSearchService:
         if exclude_watched and self._is_watched(item, watched_titles):
             logger.debug("Skipping watched %s result: %s (%s)", source, title, item_id)
             return
-        if apply_discover_filters and not self._passes_tmdb_discover_params(item, media_type, tmdb_discover_params):
+        if apply_discover_filters and not self._passes_tmdb_discover_params(
+                item, media_type, tmdb_discover_params, source):
             logger.debug("Skipping %s result failing discover filters: %s (%s)", source, title, item_id)
             return
 

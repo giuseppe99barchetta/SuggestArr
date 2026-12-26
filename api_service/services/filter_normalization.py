@@ -170,14 +170,17 @@ def _normalize_genres(value: Any) -> Optional[List[int]]:
     return list(dict.fromkeys(genre_ids))
 
 
-def tv_genre_ids(genre_ids: Set[int]) -> Set[int]:
+def tv_genre_ids(genre_ids: Set[int], keep_known: bool = False) -> Set[int]:
     """Translate TMDb movie genre IDs into the ones used for TV shows.
 
     :param genre_ids: Wanted genres; TV genre IDs are kept as they are.
+    :param keep_known: Return the genres that do exist for TV even when another one does not.
     :return: TV genre IDs, or an empty set when one of the genres does not exist for TV,
         because the genre of a show then cannot tell whether it fits.
     """
     translated = {_MOVIE_TO_TV_GENRE.get(genre_id, genre_id) for genre_id in genre_ids}
+    if keep_known:
+        return translated - {None}
     return set() if None in translated else translated
 
 
