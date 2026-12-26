@@ -183,7 +183,7 @@ img { max-width: 100%; height: auto; display: block; }
 .picks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin: 0; padding: 0; list-style: none; }
 .pick { overflow: hidden; background: var(--panel); border: 1px solid var(--edge-strong); border-radius: var(--radius-card); }
 .pick img { width: 100%; }
-.pick-text { padding: 0.75rem 0.85rem 0.9rem; font-size: 0.875rem; line-height: 1.4; }
+.pick-text { padding: 0.75rem 0.85rem 0.9rem; font-size: 0.875rem; line-height: 1.4; word-spacing: 0.06em; }
 .pick-text p { margin: 0; }
 .pick-seed { color: var(--ink-3); font-size: 0.8125rem; }
 .pick-title { color: var(--ink); font-size: 1rem; font-weight: 700; }
@@ -232,10 +232,10 @@ img { max-width: 100%; height: auto; display: block; }
   translate: calc(var(--x) / -1440 * 100%) calc(var(--y) / -900 * 100%);
 }
 .crop:hover { border-color: var(--brand-ink); }
-.crop-home { --x: 288; --y: 476; --w: 568; }
+.crop-home { --x: 288; --y: 464; --w: 568; }
 .crop-ai { --x: 288; --y: 160; --w: 752; }
-.crop-jobs { --x: 288; --y: 140; --w: 752; }
-.crop-requests { --x: 288; --y: 170; --w: 752; }
+.crop-jobs { --x: 288; --y: 140; --w: 800; }
+.crop-requests { --x: 288; --y: 170; --w: 744; }
 
 /* How it works: number beside the text; from 48rem three columns, numbers above and joined by a line. */
 .section-lead { color: var(--ink-3); font-size: 1.05rem; margin: 0; }
@@ -433,7 +433,7 @@ img { max-width: 100%; height: auto; display: block; }
 .viewer img {
   width: auto;
   max-width: calc(96vw - 1rem - 2px);
-  max-height: calc(96vh - 4rem);
+  max-height: calc(96vh - 4.5rem);
   border-radius: calc(var(--radius-card) - 0.5rem);
 }
 .viewer-frame { overflow: auto; overscroll-behavior: contain; }
@@ -458,6 +458,11 @@ img { max-width: 100%; height: auto; display: block; }
   .header-row { flex-wrap: nowrap; padding-block: 0; }
   .nav { flex-wrap: nowrap; }
   .nav a { padding-block: 0.7rem; }
+}
+/* Smallest phones: keep the name clear of the links. */
+@media (max-width: 22.5rem) {
+  .brand img { width: 2.25rem; }
+  .nav { column-gap: 1rem; }
 }
 
 /* Motion only when the user has not asked to reduce it. Content is fully visible without it. */
