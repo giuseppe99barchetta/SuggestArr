@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Dict, List, Optional, Union
 
 from api_service.config.logger_manager import LoggerManager
 from api_service.services.config_service import ConfigService
-from api_service.services.filter_normalization import build_tmdb_params, normalize_filters
+from api_service.services.filter_normalization import build_tmdb_params, normalize_filters, tv_genre_ids
 from api_service.config.config import get_request_backend
 from api_service.exceptions.api_exceptions import LibraryUnreadError
 from api_service.services.library_content import load_library_content
@@ -732,6 +732,7 @@ class AiSearchService:
         item: Dict[str, Any],
         media_type: str,
         tmdb_discover_params: Dict[str, Any],
+        source: str = "",
     ) -> bool:
         """Apply mapped TMDb discover-style params to resolved search items."""
         if not tmdb_discover_params:
@@ -743,6 +744,9 @@ class AiSearchService:
                 int(g.strip()) for g in str(genres_csv).replace("|", ",").split(",")
                 if g.strip().isdigit()
             }
+            if media_type == "tv":
+                # Similar titles were not picked for the query, so keep checking what TV can express.
+                allowed_genres = tv_genre_ids(allowed_genres, keep_known=source == "tmdb_similar")
             if allowed_genres:
                 item_genres = set(item.get("genre_ids") or [])
                 if not (item_genres & allowed_genres):
@@ -1008,7 +1012,8 @@ class AiSearchService:
         if exclude_watched and self._is_watched(item, watched_titles):
             logger.debug("Skipping watched %s result: %s (%s)", source, title, item_id)
             return
-        if apply_discover_filters and not self._passes_tmdb_discover_params(item, media_type, tmdb_discover_params):
+        if apply_discover_filters and not self._passes_tmdb_discover_params(
+                item, media_type, tmdb_discover_params, source):
             logger.debug("Skipping %s result failing discover filters: %s (%s)", source, title, item_id)
             return
 
