@@ -556,6 +556,60 @@ async def test_plex_llm_request_preserves_the_user_id(test_logger):
     assert handler.request_similar_media.await_args.kwargs["user_id"] == "user-a"
 
 
+async def _run_ai_job_with_anime_library(service, logger, watched_title, source_title):
+    """Run an AI job whose TV library is an anime library and whose movie library is not.
+
+    :param service: "plex" or "jellyfin".
+    :param logger: Logger for the handler.
+    :param watched_title: Title of the watched show in the media server.
+    :param source_title: Watched show as the AI service returns it.
+    :return: Mapping of media type to the anime flag sent to the request client.
+    """
+    seer_client = FakeSeerClient()
+    seer_client.request_media = AsyncMock(return_value=True)
+    options = {
+        "seer_client": seer_client, "tmdb_client": FakeTMDbClient(), "logger": logger,
+        "max_similar_movie": 1, "max_similar_tv": 1, "use_llm": True,
+    }
+    if service == "plex":
+        recent_items = deepcopy(PLEX_RECENT_ITEMS)
+        recent_items[1]["grandparentTitle"] = watched_title
+        handler = PlexHandler(
+            plex_client=FakePlexClient(recent_items), library_anime_map={"1": False, "2": True}, **options)
+    else:
+        recent_items = deepcopy(JELLYFIN_RECENT_ITEMS)
+        recent_items["Series"][0]["SeriesName"] = watched_title
+        handler = JellyfinHandler(
+            jellyfin_client=FakeJellyfinClient(recent_items),
+            selected_users=[deepcopy(USER)], library_anime_map={"Movies": False, "Series": True}, **options)
+
+    async def recommend(history_items, max_results, item_type, **_kwargs):
+        if item_type == "movie":
+            return [{"title": "Tenet", "year": 2020, "source_title": history_items[0]["title"]}]
+        return [{"title": "Silo", "year": 2023, "source_title": source_title}]
+
+    with patch("api_service.handler.base_handler.get_recommendations_from_history", recommend):
+        await handler.process_recent_items()
+
+    flags = {}
+    for call in seer_client.request_media.await_args_list:
+        media_type = call.kwargs.get("media_type") or call.args[0]
+        flags[media_type] = call.kwargs["is_anime"]
+    return flags
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("service", "watched_title", "source_title"), [
+    ("plex", "Dark", "Dark"), ("plex", "Dark (2017)", "Dark"),
+    ("jellyfin", "Severance", "Severance"), ("jellyfin", "Severance (2022)", "Severance"),
+])
+async def test_ai_requests_keep_the_anime_flag_of_the_watched_library(
+        test_logger, service, watched_title, source_title):
+    flags = await _run_ai_job_with_anime_library(service, test_logger, watched_title, source_title)
+
+    assert flags == {"movie": False, "tv": True}
+
+
 def test_plex_handler_normalizes_existing_content_tmdb_ids(test_logger):
     plex_client = FakePlexClient()
     plex_client.existing_content = {

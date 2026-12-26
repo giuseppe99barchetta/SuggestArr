@@ -5,7 +5,9 @@ import asyncio
 import random
 import re
 from abc import ABC, abstractmethod
-from api_service.services.llm.llm_service import MAX_HISTORY_ITEMS, is_llm_configured, get_recommendations_from_history
+from api_service.services.llm.llm_service import (
+    MAX_HISTORY_ITEMS, _normalize_title, get_recommendations_from_history, is_llm_configured,
+)
 from api_service.config.config import load_env_vars
 from api_service.db.database_manager import DatabaseManager
 from api_service.services.seer.seer_client import requires_request_approval
@@ -369,6 +371,18 @@ class BaseMediaHandler(ABC):
         return source_obj
 
     @staticmethod
+    def _mark_anime_source(source_obj, is_anime):
+        """Attach the anime flag of a watched title to its TMDb source object.
+
+        :param source_obj: TMDb source dict, or any other value, which is left alone.
+        :param is_anime: Whether the watched title comes from an anime library.
+        :return: The same source object.
+        """
+        if isinstance(source_obj, dict) and is_anime:
+            source_obj['_is_anime'] = True
+        return source_obj
+
+    @staticmethod
     def _feedback_profile_id(user):
         if isinstance(user, dict):
             user = user.get("id") or user.get("Id")
@@ -523,6 +537,8 @@ class BaseMediaHandler(ABC):
             "preference_signal": seed.get("preference_signal", "recent_watch"),
             "rating": seed.get("rating"),
             "source_origin": seed.get("source_origin"),
+            # Picks the request profile later; it is not part of the prompt.
+            "is_anime": bool(seed.get("is_anime")),
         }
 
     def _excludes_downloaded(self):
@@ -612,6 +628,12 @@ class BaseMediaHandler(ABC):
             for item in (history_items or [])
             if item.get("source_origin")
         }
+        # The service strips years and episode codes from source_title, so do the same here.
+        anime_titles = {
+            _normalize_title(str(item.get("title") or ""))
+            for item in (history_items or [])
+            if item.get("is_anime")
+        }
         
         self.logger.info(f"Delegating up to {max_results} {item_type} recommendations per watched title to LLM service.")
         
@@ -643,6 +665,9 @@ class BaseMediaHandler(ABC):
             )
             source_key = (str(rec.get("source_title") or "").strip().lower(), str(item_type).strip().lower())
             self._mark_source_origin(source_obj, history_origins.get(source_key))
+            self._mark_anime_source(
+                source_obj, _normalize_title(str(rec.get("source_title") or "")) in anime_titles,
+            )
             return rec, rec_results, source_obj
         
         resolved = await gather_cancelling(*[resolve(rec) for rec in llm_recommendations])
