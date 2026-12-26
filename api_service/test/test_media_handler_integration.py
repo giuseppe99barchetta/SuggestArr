@@ -610,6 +610,24 @@ async def test_ai_requests_keep_the_anime_flag_of_the_watched_library(
     assert flags == {"movie": False, "tv": True}
 
 
+@pytest.mark.asyncio
+async def test_ai_request_follows_the_first_history_item_of_a_shared_title(test_logger):
+    seer_client = FakeSeerClient()
+    seer_client.request_media = AsyncMock(return_value=True)
+    handler = PlexHandler(
+        plex_client=FakePlexClient(), seer_client=seer_client, tmdb_client=FakeTMDbClient(),
+        logger=test_logger, max_similar_movie=1, max_similar_tv=1, use_llm=True)
+
+    async def recommend(history_items, max_results, item_type, **_kwargs):
+        return [{"title": "Silo", "year": 2023, "source_title": "One Piece"}]
+
+    history = [{"title": "One Piece", "is_anime": False}, {"title": "One Piece", "is_anime": True}]
+    with patch("api_service.handler.base_handler.get_recommendations_from_history", recommend):
+        await handler.process_llm_recommendations(history, "tv", 1)
+
+    assert seer_client.request_media.await_args.kwargs["is_anime"] is False
+
+
 def test_plex_handler_normalizes_existing_content_tmdb_ids(test_logger):
     plex_client = FakePlexClient()
     plex_client.existing_content = {

@@ -330,6 +330,11 @@ class BaseMediaHandler(ABC):
             # Explicit scores are stronger taste signals than an implicit recent watch.
             return (rating >= 0, rating, seed.get('date', 0) or 0)
 
+        # Another source may win the dedup below, so carry the anime flag over to every copy.
+        anime = {(s.get("media_type"), str(s.get("tmdb_id", ""))) for s in seeds if s.get("is_anime")}
+        seeds = [{**s, "is_anime": True} if (s.get("media_type"), str(s.get("tmdb_id", ""))) in anime else s
+                 for s in seeds]
+
         type_limits = {'movie': self.max_similar_movie, 'tv': self.max_similar_tv}
         other_type = 0
         for s in sorted(seeds, key=seed_sort_key, reverse=True):
@@ -629,11 +634,10 @@ class BaseMediaHandler(ABC):
             if item.get("source_origin")
         }
         # The service strips years and episode codes from source_title, so do the same here.
-        anime_titles = {
-            _normalize_title(str(item.get("title") or ""))
-            for item in (history_items or [])
-            if item.get("is_anime")
-        }
+        # The prompt keeps the first item of a title, so that item decides here too.
+        anime_titles = {}
+        for item in history_items or []:
+            anime_titles.setdefault(_normalize_title(str(item.get("title") or "")), bool(item.get("is_anime")))
         
         self.logger.info(f"Delegating up to {max_results} {item_type} recommendations per watched title to LLM service.")
         
@@ -666,7 +670,7 @@ class BaseMediaHandler(ABC):
             source_key = (str(rec.get("source_title") or "").strip().lower(), str(item_type).strip().lower())
             self._mark_source_origin(source_obj, history_origins.get(source_key))
             self._mark_anime_source(
-                source_obj, _normalize_title(str(rec.get("source_title") or "")) in anime_titles,
+                source_obj, anime_titles.get(_normalize_title(str(rec.get("source_title") or "")), False),
             )
             return rec, rec_results, source_obj
         

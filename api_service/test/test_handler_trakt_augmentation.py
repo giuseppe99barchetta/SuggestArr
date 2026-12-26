@@ -300,3 +300,14 @@ def test_merge_seeds_prioritizes_explicit_user_rating():
         {'tmdb_id': '2', 'media_type': 'movie', 'date': 1, 'title': 'Loved', 'rating': 10},
     ])
     assert [seed['title'] for seed in merged] == ['Loved', 'Recent']
+
+
+def test_merge_seeds_keeps_the_anime_flag_when_another_source_wins():
+    handler = _jellyfin_handler(None)
+    merged = handler._merge_seeds([
+        {"tmdb_id": "1", "media_type": "tv", "date": 1000, "title": "Dark", "is_anime": True},
+        {"tmdb_id": "1", "media_type": "tv", "date": 500, "title": "Dark", "rating": 9},
+    ])
+    assert len(merged) == 1
+    assert merged[0]["rating"] == 9
+    assert merged[0]["is_anime"] is True
