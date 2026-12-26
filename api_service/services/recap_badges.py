@@ -36,11 +36,13 @@ LedgerTitle = namedtuple('LedgerTitle', 'tmdb_id media_type user_id requested_at
 def genre_labels(raw):
     """Return the set of known genre labels from a stored TMDb ``genre_ids`` value.
 
-    :param raw: JSON string or list of TMDb genre IDs, possibly malformed or empty.
+    :param raw: Comma-separated string, JSON string or list of TMDb genre IDs, possibly malformed or empty.
     :return: Set of genre labels; unknown IDs and malformed values are ignored.
     """
     try:
-        ids = json.loads(raw) if isinstance(raw, str) else raw
+        ids = raw
+        if isinstance(raw, str):
+            ids = json.loads(raw) if raw.startswith('[') else raw.split(',')
         return {GENRES[int(value)] for value in ids or [] if str(value).isdigit() and int(value) in GENRES}
     except (TypeError, ValueError):
         return set()

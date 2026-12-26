@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from api_service.db.year_recap_repository import YearRecapRepository
+from api_service.db.year_recap_repository import YearRecapRepository, genre_distribution
 from api_service.services.year_recap import YearWatchActivity
 from api_service.test.test_recap import db, seed, ADMIN, USER, NOW, route_client  # noqa: F401
 
@@ -33,6 +33,21 @@ def test_calendar_counts_metadata_genres_and_cleanup(db):
     assert data['watched'] is None and data['watchMinutes'] is None
     assert data['availableYears'] == [2026, 2025]
     assert yearly(db, year=2025)['requested']['total'] == 2
+
+
+def test_genres_are_read_as_save_metadata_stores_them(db):
+    seed(db, 3)
+    for tmdb_id, media_type, genre_ids in (('0', 'movie', [878, 18]), ('1', 'tv', [18]), ('2', 'movie', [])):
+        db.save_metadata({'id': tmdb_id, 'title': tmdb_id, 'genre_ids': genre_ids}, media_type)
+    data = yearly(db)
+    assert data['genres'] == [{'label': 'Drama', 'percent': 67}, {'label': 'Science Fiction', 'percent': 33}]
+    assert data['genreCoverage'] == 2
+
+
+def test_tied_genres_are_ordered_by_name():
+    genres, covered = genre_distribution(['18,80,9648'])
+    assert [genre['label'] for genre in genres] == ['Crime', 'Drama', 'Mystery']
+    assert covered == 1
 
 
 def test_utc_year_boundaries_and_future_records(db):
