@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 
 TMDB_GENRE_MAP = {
@@ -26,6 +26,20 @@ TMDB_GENRE_MAP = {
     "Thriller": 53,
     "War": 10752,
     "Western": 37,
+}
+
+# Movie genres with another id for TV shows; None means TMDb has no such TV genre.
+_MOVIE_TO_TV_GENRE = {
+    12: 10759,
+    28: 10759,
+    14: 10765,
+    878: 10765,
+    10752: 10768,
+    27: None,
+    36: None,
+    53: None,
+    10402: None,
+    10749: None,
 }
 
 _GENRE_NAME_TO_ID = {name.lower(): genre_id for name, genre_id in TMDB_GENRE_MAP.items()}
@@ -154,6 +168,17 @@ def _normalize_genres(value: Any) -> Optional[List[int]]:
 
     # Keep stable order while removing duplicates.
     return list(dict.fromkeys(genre_ids))
+
+
+def tv_genre_ids(genre_ids: Set[int]) -> Set[int]:
+    """Translate TMDb movie genre IDs into the ones used for TV shows.
+
+    :param genre_ids: Wanted genres; TV genre IDs are kept as they are.
+    :return: TV genre IDs, or an empty set when one of the genres does not exist for TV,
+        because the genre of a show then cannot tell whether it fits.
+    """
+    translated = {_MOVIE_TO_TV_GENRE.get(genre_id, genre_id) for genre_id in genre_ids}
+    return set() if None in translated else translated
 
 
 def normalize_filters(filters: Optional[Dict[str, Any]]) -> Dict[str, Any]:

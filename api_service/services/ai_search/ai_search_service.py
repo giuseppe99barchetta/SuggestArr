@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Dict, List, Optional, Union
 
 from api_service.config.logger_manager import LoggerManager
 from api_service.services.config_service import ConfigService
-from api_service.services.filter_normalization import build_tmdb_params, normalize_filters
+from api_service.services.filter_normalization import build_tmdb_params, normalize_filters, tv_genre_ids
 from api_service.config.config import get_request_backend
 from api_service.exceptions.api_exceptions import LibraryUnreadError
 from api_service.services.library_content import load_library_content
@@ -743,6 +743,8 @@ class AiSearchService:
                 int(g.strip()) for g in str(genres_csv).replace("|", ",").split(",")
                 if g.strip().isdigit()
             }
+            if media_type == "tv":
+                allowed_genres = tv_genre_ids(allowed_genres)
             if allowed_genres:
                 item_genres = set(item.get("genre_ids") or [])
                 if not (item_genres & allowed_genres):
