@@ -357,7 +357,7 @@ async def _run_worker() -> int:
                 new_retry = retry_count + 1
                 if new_retry >= MAX_RETRIES:
                     db.mark_pending_failed(row_id, new_retry, "%s rejected the request after maximum retries"
-                                           % ("Seer" if backend == 'seer' else "Radarr/Sonarr"))
+                                           % {"seer": "Seer", "arr": "Radarr/Sonarr", "plex_watchlist": "Plex"}.get(backend, backend))
                     try:
                         db.enqueue_webhook_event("request.failed", {
                             "tmdb_id": str(tmdb_id), "media_type": media_type,

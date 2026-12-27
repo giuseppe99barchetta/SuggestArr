@@ -90,6 +90,7 @@ const services = (page, config) => preview(page, {
 });
 
 const BASE = { SELECTED_SERVICE: 'jellyfin', JELLYFIN_API_URL: 'http://jf', JELLYFIN_TOKEN: 't', TMDB_API_KEY: 'k', SEER_API_URL: 'http://seer', SEER_TOKEN: 's' };
+const PLEX_BASE = { SELECTED_SERVICE: 'plex', PLEX_API_URL: 'http://plex', PLEX_TOKEN: 'p', TMDB_API_KEY: 'k', SEER_API_URL: 'http://seer', SEER_TOKEN: 's' };
 
 test('Connections: choosing Radarr & Sonarr swaps Seer for the direct-delivery card and saves the profiles', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1200, height: 1000 });
@@ -131,9 +132,16 @@ test('Connections: "Both" keeps Seer required and offers no profile pickers', as
   expect(errors).toEqual([]);
 });
 
+test('Connections: the Plex watchlist option is disabled off-Plex', async ({ page }) => {
+  const errors = await services(page, BASE);
+  const choice = page.getByTestId('request-backend-choice');
+  await expect(choice.getByRole('radio', { name: /Plex watchlist/ })).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
 test('Connections: the Plex watchlist needs neither Seer nor Radarr & Sonarr', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1200, height: 1000 });
-  const errors = await services(page, BASE);
+  const errors = await services(page, PLEX_BASE);
   const choice = page.getByTestId('request-backend-choice');
   await choice.getByRole('radio', { name: /Plex watchlist/ }).click();
   await expect(choice.getByRole('radio', { name: /Plex watchlist/ })).toHaveAttribute('aria-checked', 'true');

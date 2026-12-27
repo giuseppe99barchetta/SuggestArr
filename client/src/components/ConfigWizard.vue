@@ -238,7 +238,7 @@ import SchedulingStep from './configWizard/SchedulingStep.vue';
 import SettingsServices from './settings/SettingsServices.vue';
 import { WHATS_NEW } from '@/data/releaseNotes.js';
 import { markSeen } from '@/utils/whatsNew.js';
-import { deliversViaArr, deliversViaSeer } from '@/utils/requestBackend.js';
+import { deliversViaSeer } from '@/utils/requestBackend.js';
 import SettingsDatabase from './settings/SettingsDatabase.vue';
 import RequestBackendChoice from './settings/services/RequestBackendChoice.vue';
 
@@ -335,13 +335,13 @@ export default {
         ...(requestBackend.value !== 'seer' ? [{
           id: 'arr',
           label: 'Radarr & Sonarr',
-          description: deliversViaArr(requestBackend.value)
+          description: requestBackend.value === 'arr'
             ? 'Connect Radarr and/or Sonarr: SuggestArr adds the titles straight to them.'
             : 'Connect Radarr and/or Sonarr so SuggestArr knows what you already own.',
           component: SettingsServices,
           wizardSection: 'arr',
-          // A backend that delivers elsewhere only reads them as a library check, so it can be skipped.
-          optional: !deliversViaArr(requestBackend.value),
+          // Only pure 'arr' delivers directly; 'both' routes through Seer so arr is a library check.
+          optional: requestBackend.value !== 'arr',
         }] : []),
         {
           id: 'trakt',
@@ -415,7 +415,7 @@ export default {
       if (step.id === 'tmdb') return 'Test your TMDB connection above to continue.';
       if (step.id === 'seer') return 'Test your Seer connection above to continue.';
       if (step.id === 'arr') {
-        return deliversViaArr(requestBackend.value)
+        return requestBackend.value === 'arr'
           ? 'Test each Radarr/Sonarr connection and choose its quality profile and root folder to continue.'
           : 'Test your Radarr/Sonarr connection above to continue.';
       }
