@@ -1,10 +1,12 @@
 <template>
   <div class="flex flex-col gap-6">
-    <PageHeader title="AI Search" subtitle="Describe what you feel like watching. The AI finds matching titles, personalised to your viewing history." />
+    <PageHeader title="AI Search" subtitle="Search with your AI provider and viewing history, or use optional AAR anime discovery." />
+
+    <AarDiscoveryPanel :disabled="isSearching" @busy="aarSearching = $event" @results="applyAarResults" />
 
     <div v-if="!llmAvailable" role="alert" class="flex flex-wrap items-center gap-3 rounded-card border border-caution/40 bg-caution/10 px-4 py-3.5">
       <i aria-hidden="true" class="fas fa-exclamation-triangle text-caution"></i>
-      <p class="m-0 flex-[1_1_280px] text-sm text-ink-2"><strong class="text-ink">No AI provider configured.</strong> Add one in the AI provider settings to use AI Search.</p>
+      <p class="m-0 flex-[1_1_280px] text-sm text-ink-2"><strong class="text-ink">No AI provider configured.</strong> Add one for the history-aware search below, or use AAR anime discovery above with your own key.</p>
       <router-link :to="{ name: 'DashboardTab', params: { tab: 'ai_provider' } }" class="inline-flex h-9 items-center rounded-[8px] bg-caution px-3.5 text-[0.8125rem] font-bold text-on-caution no-underline hover:text-on-caution">Set up AI provider</router-link>
     </div>
 
@@ -15,7 +17,7 @@
           <textarea
             ref="queryInput"
             v-model="query"
-            :disabled="!llmAvailable || isSearching"
+            :disabled="!llmAvailable || isSearching || aarSearching"
             rows="3"
             :placeholder="showPeoplePicker ? 'A comedy we would both enjoy… type @ to mention someone' : 'A psychological thriller from the 90s with a twist ending… or feel-good anime about friendship'"
             :role="showPeoplePicker ? 'combobox' : null"
@@ -82,7 +84,7 @@
         <p role="status" aria-live="polite" class="m-0 text-xs text-ink-4">{{ peopleHint }}</p>
         </template>
         </div>
-        <button type="submit" class="inline-flex h-[42px] cursor-pointer items-center gap-2 rounded-ctl border-0 bg-brand px-5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50" :disabled="!llmAvailable || isSearching || !query.trim()">
+        <button type="submit" class="inline-flex h-[42px] cursor-pointer items-center gap-2 rounded-ctl border-0 bg-brand px-5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50" :disabled="!llmAvailable || isSearching || aarSearching || !query.trim()">
           <i aria-hidden="true" :class="isSearching ? 'fas fa-spinner fa-spin' : 'fas fa-magic'"></i>{{ isSearching ? 'Searching…' : 'Search' }}
         </button>
       </div>
@@ -102,7 +104,7 @@
             </span>
           </label>
           <div class="flex min-w-0 flex-col gap-2">
-            <select id="aiOriginalLanguage" v-model="originalLanguage" class="ui-input" :disabled="!llmAvailable || isSearching || isLoadingLanguages" aria-labelledby="aiOriginalLanguageLabel" aria-describedby="aiOriginalLanguageHint">
+            <select id="aiOriginalLanguage" v-model="originalLanguage" class="ui-input" :disabled="!llmAvailable || isSearching || aarSearching || isLoadingLanguages" aria-labelledby="aiOriginalLanguageLabel" aria-describedby="aiOriginalLanguageHint">
               <option value="auto">From prompt</option>
               <option value="any">Any language</option>
               <option v-for="option in originalLanguageOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
@@ -331,6 +333,7 @@
 </template>
 
 <script>
+import AarDiscoveryPanel from './AarDiscoveryPanel.vue';
 import ToggleTrack from '@/components/common/ToggleTrack.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import MediaCard from '@/components/ui/MediaCard.vue';
@@ -386,7 +389,7 @@ function readOriginalLanguage(key) {
 
 export default {
   name: 'AiSearchPage',
-  components: { ToggleTrack, PageHeader, MediaCard, MediaGridSkeleton, MediaDetailsModal },
+  components: { AarDiscoveryPanel, ToggleTrack, PageHeader, MediaCard, MediaGridSkeleton, MediaDetailsModal },
   // The dashboard shell passes settings props to every tab; this page does not use them.
   inheritAttrs: false,
 
@@ -417,6 +420,7 @@ export default {
       isLoadingLanguages: true,
       languageError: false,
       isSearching: false,
+      aarSearching: false,
       hasSearched: false,
       results: [],
       queryInterpretation: null,
@@ -746,8 +750,16 @@ export default {
       });
     },
 
+    applyAarResults(data) {
+      this.results = data.results || [];
+      this.queryInterpretation = data.ai_reasoning || null;
+      this.errorMessage = '';
+      this.hasSearched = true;
+      this.query = '';
+    },
+
     async runSearch() {
-      if (!this.query.trim() || this.isSearching || !this.llmAvailable) return;
+      if (!this.query.trim() || this.isSearching || this.aarSearching || !this.llmAvailable) return;
 
       this.isSearching = true;
       this.hasSearched = false;

@@ -15,6 +15,8 @@ from api_service.config.logger_manager import LoggerManager
 from api_service.db.components.suggestion_feedback_mixin import FEEDBACK_REASONS, FEEDBACK_VALUES
 from api_service.db.database_manager import DatabaseManager
 from api_service.services.ai_search.ai_search_service import AiSearchService
+from api_service.services.ai_search.aar_search_service import AarSearchService
+from api_service.services.ai_search.aar_client import AarError
 from api_service.services.arr.arr_client import ArrClient
 from api_service.services.config_service import ConfigService
 from api_service.services.llm.llm_service import MAX_GROUP_PEOPLE, get_llm_client
@@ -94,7 +96,7 @@ def _record_local_request(media_type, tmdb_id, metadata, rationale):
 @ai_search_bp.before_request
 def require_ai_search_page():
     """Searching and requesting belong to the AI Search page; personal history stays open."""
-    if request.endpoint in ("ai_search.ai_search_query", "ai_search.ai_search_request", "ai_search.ai_search_people"):
+    if request.endpoint in ("ai_search.ai_search_query", "ai_search.ai_search_request", "ai_search.ai_search_people", "ai_search.aar_discover"):
         return require_tab("ai_search")
     return None
 
@@ -205,6 +207,39 @@ async def ai_search_inspiration():
     except Exception:
         logger.warning("Could not load AI Search inspiration", exc_info=True)
         return jsonify({"status": "error", "message": "Could not load viewing history"}), 503
+
+
+@ai_search_bp.route("/aar", methods=["POST"])
+@limiter.limit("10 per minute")
+async def aar_discover():
+    """Run opt-in anime discovery with a transient key and no history upload."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "A JSON object is required."}), 400
+    key, query, seeds = data.get("api_key"), data.get("query", ""), data.get("seed_ids")
+    if not isinstance(key, str) or not key.strip() or len(key) > 512 or any(c in key for c in "\r\n"):
+        return jsonify({"status": "error", "message": "Enter a valid AAR API key."}), 400
+    if seeds is None:
+        if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY_CHARS:
+            return jsonify({"status": "error", "message": "Enter a description of 1 to 500 characters."}), 400
+    elif (not isinstance(seeds, list) or not 1 <= len(seeds) <= 5
+          or any(not isinstance(s, str) or not s.strip() or len(s) > 300 for s in seeds)):
+        return jsonify({"status": "error", "message": "Provide one to five anime titles or IDs."}), 400
+    try:
+        service = AarSearchService(key, query if seeds is None else "Anime recommendations", seeds)
+        if not service.config.get("TMDB_API_KEY"):
+            return jsonify({"status": "error", "message": "Configure your TMDb integration first."}), 400
+        result = await service.search(
+            query=query if seeds is None else "Anime recommendations",
+            media_type="both", user_ids=None, max_results=12, use_history=False,
+            feedback_scope=_feedback_scope(DatabaseManager()), exclude_watched=True,
+        )
+        return jsonify({"status": "success", **result}), 200
+    except AarError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), exc.status
+    except Exception:
+        logger.warning("AAR discovery failed")
+        return jsonify({"status": "error", "message": "AAR discovery failed. Please try again."}), 502
 
 
 @ai_search_bp.route("/query", methods=["POST"])

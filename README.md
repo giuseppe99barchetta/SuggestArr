@@ -31,7 +31,7 @@ SuggestArr automates media recommendations and download requests based on what y
 
 - **Jellyfin, Plex and Emby** as watch-history sources, plus optional per-user **Trakt**, **Simkl** and **Floppy** history and [imported watch history](docs/WATCH_HISTORY_IMPORT.md) (CSV or manual TMDb titles with ratings).
 - **Recommendations** from TMDb, or from any OpenAI-compatible LLM (OpenAI, Ollama, OpenRouter, LiteLLM…) with a short reason for each pick.
-- **AI Search**: describe what you want to watch in plain language and request results in one click.
+- **AI Search**: describe what you want to watch in plain language and request results in one click. Optional [AAR anime discovery](docs/AAR_DISCOVERY.md) supports plot search and seed-based recommendations with your own key and no LLM requirement.
 - **Public list import** from MDBList or Trakt, as a scheduled job or a single import.
 - **Request control**: optional approval before anything is requested, pause jobs while requests or downloads are still pending or suggestions are still unwatched, auto-decline stale Seerr requests (Seer only).
 - **Cleanup automation**: remove old SuggestArr requests that nobody added to favorites, with their media files, through Seer or in Radarr and Sonarr (off and dry-run by default).

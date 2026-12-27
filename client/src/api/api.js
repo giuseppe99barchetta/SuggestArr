@@ -357,3 +357,5 @@ export const unlinkMediaUserFloppy = (provider, externalUserId) =>
     axios.delete(`/api/floppy/media-users/${provider}/${encodeURIComponent(externalUserId)}`);
 
 export const unlinkMyFloppy = () => axios.delete('/api/floppy/me');
+
+export const aarDiscover = (payload, signal) => axios.post('/api/ai-search/aar', payload, { signal, timeout: 90000 });

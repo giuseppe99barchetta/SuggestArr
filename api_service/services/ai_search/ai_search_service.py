@@ -200,6 +200,10 @@ class AiSearchService:
     # Internal helpers
     # ------------------------------------------------------------------
 
+    async def _interpret_search_query(self, *args, **kwargs):
+        """Generate candidate titles with the configured LLM provider."""
+        return await interpret_search_query(*args, **kwargs)
+
     async def _get_owned_tmdb_ids(self) -> Dict[str, set]:
         """Return the TMDB IDs already in the library, keyed by media type.
 
@@ -315,7 +319,7 @@ class AiSearchService:
                 f"\nSearch option: ONLY recommend titles whose original language is '{original_language}' "
                 "(ISO 639-1). This selection overrides any language restriction in the prompt."
             )
-        interpretation = await interpret_search_query(
+        interpretation = await self._interpret_search_query(
             interpretation_query, [] if people_data else history, media_type,
             max_suggestions=llm_suggestions_count, liked_titles=liked_titles, excluded_titles=excluded_titles,
             people_profiles=people_data["profiles"] if people_data else None,
