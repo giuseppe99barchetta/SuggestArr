@@ -287,12 +287,28 @@ class AiSearchMixin:
             cursor.execute(f"DELETE FROM ai_search_history WHERE user_id = {ph}", (user_id,))
             conn.commit()
 
-    def get_ai_search_requests(self, page: int = 1, per_page: int = 12, sort_by: str = 'date-desc') -> Dict[str, Any]:
+    def _user_ids_filter(self, column: str, user_ids: Optional[List[str]]) -> tuple:
+        """Build the SQL condition keeping only requests of the given media users.
+
+        :param column: Column holding the media-user id.
+        :param user_ids: Ids to keep; None means no restriction, an empty list matches nothing.
+        :return: ``(condition starting with ' AND ' or '', params)``. Rows without a user never match a list.
+        """
+        if user_ids is None:
+            return '', []
+        if not user_ids:
+            return ' AND 1=0', []
+        ph = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
+        return f" AND {column} IN ({','.join([ph] * len(user_ids))})", [str(user_id) for user_id in user_ids]
+
+    def get_ai_search_requests(self, page: int = 1, per_page: int = 12, sort_by: str = 'date-desc',
+                               user_ids: Optional[List[str]] = None) -> Dict[str, Any]:
         """Get requests made via AI Search, paginated and sorted.
 
         :param page: Page number (1-based).
         :param per_page: Results per page.
         :param sort_by: Sort key - one of 'date-desc', 'date-asc', 'title-asc', 'title-desc'.
+        :param user_ids: Media-user ids to restrict to, or None for every request.
         :return: Dict with 'data', 'total', 'total_pages', 'current_page', 'per_page'.
         """
         self.logger.debug("Retrieving AI search requests: page=%d, per_page=%d, sort_by=%s", page, per_page, sort_by)
@@ -306,12 +322,14 @@ class AiSearchMixin:
         order_by_clause = sort_mapping.get(sort_by, 'r.requested_at DESC')
         placeholder = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
 
-        count_query = """
+        user_filter, user_params = self._user_ids_filter('r.user_id', user_ids)
+
+        count_query = f"""
             SELECT COUNT(*)
             FROM requests r
             JOIN metadata m ON r.tmdb_request_id = m.media_id AND r.media_type = m.media_type
             WHERE r.requested_by = 'SuggestArr'
-            AND r.tmdb_source_id = 'ai_search'
+            AND r.tmdb_source_id = 'ai_search'{user_filter}
         """
 
         select_query = f"""
@@ -322,7 +340,7 @@ class AiSearchMixin:
             FROM requests r
             JOIN metadata m ON r.tmdb_request_id = m.media_id AND r.media_type = m.media_type
             WHERE r.requested_by = 'SuggestArr'
-            AND r.tmdb_source_id = 'ai_search'
+            AND r.tmdb_source_id = 'ai_search'{user_filter}
             ORDER BY {order_by_clause}
             LIMIT {placeholder} OFFSET {placeholder}
         """
@@ -330,11 +348,11 @@ class AiSearchMixin:
         with self.get_connection() as conn:
             cursor = conn.cursor()
 
-            cursor.execute(count_query)
+            cursor.execute(count_query, tuple(user_params))
             total = (cursor.fetchone() or [0])[0]
 
             offset = (page - 1) * per_page
-            cursor.execute(select_query, (per_page, offset))
+            cursor.execute(select_query, (*user_params, per_page, offset))
             rows = cursor.fetchall()
 
         items = []
@@ -362,23 +380,25 @@ class AiSearchMixin:
             "per_page": per_page,
         }
 
-    def get_requests_stats(self) -> Dict[str, Any]:
-        """Get statistics about requests: total, today, this week, and this month counts."""
+    def get_requests_stats(self, user_ids: Optional[List[str]] = None) -> Dict[str, Any]:
+        """Get statistics about requests: total, today, this week, and this month counts.
+
+        :param user_ids: Media-user ids to restrict to, or None for every request.
+        :return: Dict with the current counts and, under 'previous', their trend baseline.
+        """
         self.logger.debug("Retrieving request statistics")
+        user_filter, user_params = self._user_ids_filter('user_id', user_ids)
 
         with self.get_connection() as conn:
             cursor = conn.cursor()
 
             # Total requests query
-            total_query = """
+            total_query = f"""
                 SELECT COUNT(*) FROM requests
-                WHERE requested_by = 'SuggestArr'
+                WHERE requested_by = 'SuggestArr'{user_filter}
             """
 
-            if self.db_type in ['mysql', 'postgres']:
-                total_query = total_query.replace("?", "%s")
-
-            cursor.execute(total_query)
+            cursor.execute(total_query, tuple(user_params))
             total_result = cursor.fetchone()
             total = total_result[0] if total_result else 0
 
@@ -389,8 +409,8 @@ class AiSearchMixin:
             since = min(previous for _, previous in period_starts(now).values())
             ph = '%s' if self.db_type in ['mysql', 'mariadb', 'postgres'] else '?'
             cursor.execute(
-                f"SELECT requested_at FROM requests WHERE requested_by = 'SuggestArr' AND requested_at >= {ph}",
-                (since.strftime('%Y-%m-%d %H:%M:%S'),),
+                f"SELECT requested_at FROM requests WHERE requested_by = 'SuggestArr' AND requested_at >= {ph}{user_filter}",
+                (since.strftime('%Y-%m-%d %H:%M:%S'), *user_params),
             )
             moments = [moment for moment in (_wall_clock(row[0]) for row in cursor.fetchall()) if moment]
             counts = period_counts(moments, now)

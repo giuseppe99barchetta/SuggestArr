@@ -490,7 +490,8 @@ def get_ai_requests():
             sort_by = 'date-desc'
 
         db_manager = DatabaseManager()
-        result = db_manager.get_ai_search_requests(page=page, per_page=per_page, sort_by=sort_by)
+        result = db_manager.get_ai_search_requests(
+            page=page, per_page=per_page, sort_by=sort_by, user_ids=_visible_request_user_ids(db_manager))
         _localize(db_manager, (result.get('data') or [], [('request_id', 'media_type', 'title', 'overview')]))
         return jsonify(result), 200
     except Exception as e:
@@ -503,7 +504,7 @@ def get_requests_stats():
     """Get statistics for automation requests."""
     try:
         db_manager = DatabaseManager()
-        stats = db_manager.get_requests_stats()
+        stats = db_manager.get_requests_stats(user_ids=_visible_request_user_ids(db_manager))
         return jsonify(stats), 200
     except Exception as e:
         logger.error(f"Error retrieving request stats: {e}", exc_info=True)
