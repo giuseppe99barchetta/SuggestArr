@@ -5,7 +5,9 @@ import asyncio
 import random
 import re
 from abc import ABC, abstractmethod
-from api_service.services.llm.llm_service import MAX_HISTORY_ITEMS, is_llm_configured, get_recommendations_from_history
+from api_service.services.llm.llm_service import (
+    MAX_HISTORY_ITEMS, _normalize_title, get_recommendations_from_history, is_llm_configured,
+)
 from api_service.config.config import load_env_vars
 from api_service.db.database_manager import DatabaseManager
 from api_service.services.seer.seer_client import requires_request_approval
@@ -63,6 +65,8 @@ class BaseMediaHandler(ABC):
     rotate_history = False
 
     
+    library_unread = None  # why the media server's library is incomplete, set by the job
+
     def __init__(self, seer_client, tmdb_client, logger,
                  max_similar_movie, max_similar_tv, library_anime_map=None,
                  use_llm=None, request_delay=0, honor_seer_discovery=False,
@@ -261,13 +265,16 @@ class BaseMediaHandler(ABC):
         availability also covers items matched through TVDB or IMDb. Goes through
         the shared owned-content policy with the library this handler already
         loaded, so the media server is not scanned twice. Skipped when "Exclude
-        Downloaded Content" is off for this run, and never raises. Works without a
-        Seer client (direct Radarr/Sonarr backend): only the other sources are used.
+        Downloaded Content" is off for this run. Works without a Seer client (direct
+        Radarr/Sonarr backend): only the other sources are used.
+
+        :raises LibraryUnreadError: When titles already in the library cannot be told apart.
         """
         merge_content_sets(
             self.existing_content_sets,
             await load_library_content(
                 load_env_vars(), self.seer_client, media_server_content=self.existing_content_sets,
+                unread=self.library_unread,
             ),
         )
 
@@ -323,6 +330,11 @@ class BaseMediaHandler(ABC):
             # Explicit scores are stronger taste signals than an implicit recent watch.
             return (rating >= 0, rating, seed.get('date', 0) or 0)
 
+        # Another source may win the dedup below, so carry the anime flag over to every copy.
+        anime = {(s.get("media_type"), str(s.get("tmdb_id", ""))) for s in seeds if s.get("is_anime")}
+        seeds = [{**s, "is_anime": True} if (s.get("media_type"), str(s.get("tmdb_id", ""))) in anime else s
+                 for s in seeds]
+
         type_limits = {'movie': self.max_similar_movie, 'tv': self.max_similar_tv}
         other_type = 0
         for s in sorted(seeds, key=seed_sort_key, reverse=True):
@@ -361,6 +373,18 @@ class BaseMediaHandler(ABC):
         """Attach private origin metadata to a TMDb source object."""
         if isinstance(source_obj, dict) and origin:
             source_obj['_source_origin'] = origin
+        return source_obj
+
+    @staticmethod
+    def _mark_anime_source(source_obj, is_anime):
+        """Attach the anime flag of a watched title to its TMDb source object.
+
+        :param source_obj: TMDb source dict, or any other value, which is left alone.
+        :param is_anime: Whether the watched title comes from an anime library.
+        :return: The same source object.
+        """
+        if isinstance(source_obj, dict) and is_anime:
+            source_obj['_is_anime'] = True
         return source_obj
 
     @staticmethod
@@ -518,7 +542,16 @@ class BaseMediaHandler(ABC):
             "preference_signal": seed.get("preference_signal", "recent_watch"),
             "rating": seed.get("rating"),
             "source_origin": seed.get("source_origin"),
+            # Picks the request profile later; it is not part of the prompt.
+            "is_anime": bool(seed.get("is_anime")),
         }
+
+    def _excludes_downloaded(self):
+        """Whether this run skips titles already in the library ("Exclude downloaded").
+
+        Without a request client there is no per-run choice, so the library is excluded.
+        """
+        return getattr(self.seer_client, 'exclude_downloaded', True)
 
     @abstractmethod
     def _populate_existing_content_sets(self):
@@ -600,6 +633,11 @@ class BaseMediaHandler(ABC):
             for item in (history_items or [])
             if item.get("source_origin")
         }
+        # The service strips years and episode codes from source_title, so do the same here.
+        # The prompt keeps the first item of a title, so that item decides here too.
+        anime_titles = {}
+        for item in history_items or []:
+            anime_titles.setdefault(_normalize_title(str(item.get("title") or "")), bool(item.get("is_anime")))
         
         self.logger.info(f"Delegating up to {max_results} {item_type} recommendations per watched title to LLM service.")
         
@@ -631,6 +669,9 @@ class BaseMediaHandler(ABC):
             )
             source_key = (str(rec.get("source_title") or "").strip().lower(), str(item_type).strip().lower())
             self._mark_source_origin(source_obj, history_origins.get(source_key))
+            self._mark_anime_source(
+                source_obj, anime_titles.get(_normalize_title(str(rec.get("source_title") or "")), False),
+            )
             return rec, rec_results, source_obj
         
         resolved = await gather_cancelling(*[resolve(rec) for rec in llm_recommendations])

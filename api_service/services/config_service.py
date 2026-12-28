@@ -480,14 +480,15 @@ class ConfigService:
 
             # --- 2. Restore settings ------------------------------------------
             if settings:
-                current_config = load_env_vars()
-                updated_keys = []
-                for key in _VALID_SETTING_KEYS:
-                    if key in settings and not is_redacted(settings[key]):
-                        current_config[key] = settings[key]
-                        updated_keys.append(key)
-                logger.info("Restoring %d setting key(s) from import", len(updated_keys))
-                save_env_vars(current_config)
+                with config_module.CONFIG_WRITE_LOCK:
+                    current_config = load_env_vars()
+                    updated_keys = []
+                    for key in _VALID_SETTING_KEYS:
+                        if key in settings and not is_redacted(settings[key]):
+                            current_config[key] = settings[key]
+                            updated_keys.append(key)
+                    logger.info("Restoring %d setting key(s) from import", len(updated_keys))
+                    save_env_vars(current_config)
 
             # --- 3. Restore media users (optional) ----------------------------
             media_users = data.get("media_users") or []
@@ -502,8 +503,7 @@ class ConfigService:
                 else:
                     db.set_integration(service, old_cfg)
             if config_snapshot is not None:
-                with open(config_module.CONFIG_PATH, 'w', encoding='utf-8') as config_file:
-                    config_file.write(config_snapshot)
+                config_module.replace_config_file(lambda config_file: config_file.write(config_snapshot))
             invalidate_config_cache()
             raise
 

@@ -1,5 +1,5 @@
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
@@ -110,3 +110,17 @@ def test_run_detail_includes_credential_free_delivery_correlation():
 
     assert response.status_code == 200
     assert response.get_json()['data']['deliveries'] == [delivery]
+
+
+@pytest.mark.parametrize('action', ['reject', 'blacklist'])
+@pytest.mark.parametrize('enabled', [True, False])
+def test_rejecting_over_the_api_asks_for_an_alternative_like_the_dashboard(action, enabled):
+    database = MagicMock()
+    database.decide_suggestions.return_value = 1
+    with patch('api_service.api.v1.blueprint.DatabaseManager', return_value=database), \
+            patch('api_service.api.v1.blueprint._suggestion_scope'), \
+            patch('api_service.api.v1.blueprint.load_env_vars', return_value={'REPLACE_REJECTED_REQUESTS': enabled}):
+        response = _client().post('/api/v1/suggestions/actions', json={'action': action, 'ids': [1]})
+
+    assert response.status_code == 200
+    assert database.decide_suggestions.call_args.kwargs.get('replace_rejected', False) is enabled

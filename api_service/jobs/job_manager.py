@@ -51,7 +51,9 @@ class JobManager:
             return
 
         self.logger = LoggerManager.get_logger(self.__class__.__name__)
-        self.scheduler = BackgroundScheduler()
+        # APScheduler's default grace is one second: a run started late (all ten threads busy, host
+        # suspended) would be dropped with no history row. Run it late, once.
+        self.scheduler = BackgroundScheduler(job_defaults={'misfire_grace_time': 3600, 'coalesce': True})
         self.repository = JobRepository()
         # Executors for different job types
         self._job_executors: Dict[str, Callable] = {}
@@ -283,6 +285,9 @@ class JobManager:
             try:
                 if execution_id is not None:
                     self.repository.mark_execution_running(execution_id)
+                else:
+                    # Written here, not by the executor, so a run that cannot even initialise is recorded.
+                    execution_id = self.repository.log_execution_start(job_id)
                 pause_reason = None
                 if not force:
                     if self._should_pause_for_suggestarr_approvals(job_data):
@@ -290,7 +295,7 @@ class JobManager:
                     elif loop.run_until_complete(self._should_pause_for_pending_requests(job_data)):
                         pause_reason = self._pending_reason()
                 if pause_reason:
-                    exec_id = execution_id or self.repository.log_execution_start(job_id)
+                    exec_id = execution_id
                     self.repository.log_execution_end(
                         exec_id=exec_id,
                         status='skipped',
@@ -309,7 +314,7 @@ class JobManager:
                     from api_service.jobs.unwatched_suggestion_gate import UnwatchedSuggestionGate
                     slices = loop.run_until_complete(UnwatchedSuggestionGate().allowed_slices(job_data))
                 if slices == []:
-                    exec_id = execution_id or self.repository.log_execution_start(job_id)
+                    exec_id = execution_id
                     reason = 'suggested content has remained unwatched past the configured limit'
                     self.repository.log_execution_end(
                         exec_id=exec_id,

@@ -107,7 +107,7 @@ class MediaUserMixin:
 
         Returns:
             False when both ids already have an identity and the destination
-            holds tracker or imported data. Merging two identities would have
+            holds tracker or imported data or AI Search requests. Merging two identities would have
             to decide which set of links wins, so nothing is changed. True
             otherwise.
         """
@@ -125,6 +125,7 @@ class MediaUserMixin:
         child_tables = (
             "trakt_account_links", "trakt_sources", "simkl_account_links",
             "simkl_sources", "floppy_account_links", "watched_media",
+            "ai_search_requests",
         )
         with self.get_connection() as conn:
             cursor = conn.cursor()

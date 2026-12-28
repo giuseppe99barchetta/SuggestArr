@@ -47,3 +47,9 @@ def test_the_long_keys_found_on_mysql_8_are_prefixed():
     assert 'provider(64), external_user_id(191)' in ddl['media_user_identities']
     assert 'source_type(64), source_key(191)' in ddl['trakt_sources']
     assert 'tmdb_id(64), media_type(16)' in ddl['watched_media']
+
+
+def test_ai_search_requests_can_be_joined_to_a_table_of_any_collation():
+    ddl = _mysql_ddl()['ai_search_requests']
+    assert 'media_type VARCHAR(16) CHARACTER SET ascii NOT NULL' in ddl
+    assert 'tmdb_id VARCHAR(32) CHARACTER SET ascii NOT NULL' in ddl

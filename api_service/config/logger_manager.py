@@ -110,9 +110,10 @@ class LoggerManager:
         # Save to configuration file for persistence
         try:
             from . import config as config_module
-            config_vars = config_module.load_env_vars()
-            config_vars['LOG_LEVEL'] = level.upper()
-            config_module.save_env_vars(config_vars)
+            with config_module.CONFIG_WRITE_LOCK:
+                config_vars = config_module.load_env_vars()
+                config_vars['LOG_LEVEL'] = level.upper()
+                config_module.save_env_vars(config_vars)
         except Exception as e:
             # Don't fail the log level change if saving config fails
             print(f"Warning: Could not save log level to configuration: {e}")

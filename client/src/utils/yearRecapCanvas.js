@@ -254,7 +254,7 @@ export async function renderYearStory(canvas, data, story) {
       const [top, ...rest] = data.genres;
       headline('Your kind', 'of stories.');
       text(top.label, 76, 740, 150, { weight: 800 });
-      text(`${top.percent}% of your ${data.isDemo ? 'history' : 'requests'}`, 80, 815, 38, { ink: 'anime' });
+      text(`${top.percent}% of your ${data.isDemo ? 'history' : 'genre tags'}`, 80, 815, 38, { ink: 'anime' });
       if (rest.length) text('ALSO IN THE MIX', 80, 960, 23, { ink: 'ink-3' });
       rest.slice(0, 3).forEach((genre, i) => {
         const y = 1050 + i * 140;

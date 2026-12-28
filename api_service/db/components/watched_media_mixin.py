@@ -1,6 +1,6 @@
 """Persistent, user-managed watch-history seeds for recommendations."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
 WATCHED_MEDIA_COLUMNS = ('id, tmdb_id, media_type, title, year, rating, source, created_at, updated_at, '
@@ -255,10 +255,11 @@ class WatchedMediaMixin:
                 signal = 'negative'
             updated_at = item.get('watched_at') or item.get('updated_at')
             try:
-                if isinstance(updated_at, datetime):
-                    seed_date = int(updated_at.timestamp())
-                else:
-                    seed_date = int(datetime.fromisoformat(str(updated_at)).timestamp())
+                if not isinstance(updated_at, datetime):
+                    updated_at = datetime.fromisoformat(str(updated_at))
+                if updated_at.tzinfo is None:  # stored in UTC without an offset
+                    updated_at = updated_at.replace(tzinfo=timezone.utc)
+                seed_date = int(updated_at.timestamp())
             except (TypeError, ValueError, OverflowError):
                 seed_date = 0
             seeds.append({

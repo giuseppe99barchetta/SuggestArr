@@ -418,15 +418,17 @@ def suggestion_actions():
     db = DatabaseManager()
     scope = _suggestion_scope(db)
     owner_id, unassigned = scope.owner_id, scope.include_unassigned
+    # Same rule as the dashboard: a rejection may ask the job for an alternative.
+    replace_rejected = action in ('reject', 'blacklist') and load_env_vars().get('REPLACE_REJECTED_REQUESTS') is True
     if action == 'approve':
         changed = db.decide_suggestions(ids, owner_id, int(g.current_user['id']), True,
                                         include_unassigned=unassigned)
     elif action == 'reject':
         changed = db.decide_suggestions(ids, owner_id, int(g.current_user['id']), False,
-                                        include_unassigned=unassigned)
+                                        include_unassigned=unassigned, replace_rejected=replace_rejected)
     elif action == 'blacklist':
         changed = db.decide_suggestions(ids, owner_id, int(g.current_user['id']), False, True,
-                                        include_unassigned=unassigned,
+                                        include_unassigned=unassigned, replace_rejected=replace_rejected,
                                         is_admin=g.current_user.get('role') == 'admin')
     elif action == 'retry':
         changed = db.retry_suggestions(ids, owner_id, unassigned)

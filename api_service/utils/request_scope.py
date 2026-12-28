@@ -110,6 +110,30 @@ def visible_request_user_ids(db, user, env, selected=''):
     return [selected] if selected and selected in linked else linked
 
 
+def visible_ai_identity_ids(db, user, env, selected=''):
+    """
+    Media identities whose AI Search requests this user may see.
+
+    Same rule as :func:`visible_request_user_ids`, except that a restricted user
+    only reaches accounts they proved to be theirs: the rows hold what a person
+    typed, and a self-selected link proves nothing.
+
+    Returns:
+        None for no restriction, otherwise a list of ``media_user_identities``
+        ids (possibly empty, which matches nothing).
+    """
+    selected = (selected or '').strip()
+    if not is_restricted(user, env):
+        if not selected:
+            return None
+        return [row['id'] for row in db.get_all_media_user_identities() if str(row['external_user_id']) == selected]
+    accounts = {(profile['provider'], str(profile['external_user_id']))
+                for profile in db.get_user_media_profiles(int(user['id'])) if profile.get('verified')}
+    accounts = {account for account in accounts if account[1] == selected} or accounts
+    return [row['id'] for row in db.get_all_media_user_identities()
+            if (row['provider'], str(row['external_user_id'])) in accounts]
+
+
 def suggestion_scope(db, user, env, selected=''):
     """
     Build the scope for listing and deciding suggestions.

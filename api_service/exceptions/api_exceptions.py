@@ -65,6 +65,16 @@ class SeerClientError(APIClientError):
         super().__init__(message, "Seer")
 
 
+class LibraryUnreadError(Exception):
+    """Part of the media server's library could not be read: missing titles are unknown, not absent.
+
+    :ivar content: What could be read, in the shape the raising function normally returns.
+    """
+    def __init__(self, message, content=None):
+        super().__init__(message)
+        self.content = content or {}
+
+
 class LLMValidationError(Exception):
     """Raised when the LLM response fails Pydantic validation after all retries."""
 

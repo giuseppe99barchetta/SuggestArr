@@ -5,6 +5,8 @@ The OMDb API (Open Movie Database) provides IMDB rating data
 using IMDB IDs (tt... format).
 """
 
+import asyncio
+
 import aiohttp
 from api_service.services.http.base_client import BaseHTTPClient
 from api_service.config.logger_manager import LoggerManager
@@ -116,7 +118,7 @@ class OmdbClient(BaseHTTPClient):
                 else:
                     self.logger.warning("OMDb request failed for IMDB ID %s: HTTP %d",
                                         imdb_id, response.status)
-        except aiohttp.ClientError as e:
-            self.logger.error("OMDb request error for IMDB ID %s: %s", imdb_id, str(e))
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            self.logger.error("OMDb request error for IMDB ID %s: %s", imdb_id, str(e) or type(e).__name__)
 
         return None

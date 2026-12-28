@@ -597,7 +597,8 @@ class TMDbClient(BaseHTTPClient):
                 }
                 overall = False
             else:
-                results['genres'] = {'passed': True, 'label': 'Genres'}
+                # Keep a failed include list visible in the preview.
+                results.setdefault('genres', {'passed': True, 'label': 'Genres'})
 
         results['passed'] = overall
         return results

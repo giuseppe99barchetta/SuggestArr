@@ -526,3 +526,48 @@ def test_a_failed_run_stops_sibling_seed_tasks_before_counting():
     result = asyncio.run(run_then_wait())
 
     assert result.requested_count == 1 and handler.request_count == 1
+
+
+def test_run_all_is_not_blocked_forever_when_it_fails_to_start():
+    broken = MagicMock(side_effect=[RuntimeError('database is locked'), MagicMock(get_all_jobs=lambda: [])])
+    app = Flask(__name__)
+
+    @app.before_request
+    def authenticate():
+        g.current_user = {'id': '1', 'username': 'tester', 'role': 'admin'}
+    app.register_blueprint(jobs_routes.jobs_bp, url_prefix='/api/jobs')
+    jobs_routes._run_all_running = False
+    try:
+        with patch.object(jobs_routes, 'JobRepository', broken), patch.object(jobs_routes.limiter, 'enabled', False):
+            assert app.test_client().post('/api/jobs/run-all').status_code == 500
+            assert app.test_client().post('/api/jobs/run-all').status_code == 404  # not 409: nothing is running
+    finally:
+        jobs_routes._run_all_running = False
+
+
+# --- scheduler ------------------------------------------------------------------------------------------
+
+def test_a_job_started_late_still_runs_once():
+    """A busy pool or a suspended host must not drop a daily run without a trace."""
+    from datetime import datetime, timedelta, timezone
+    with patch.object(JobManager, '_instance', None), patch('api_service.jobs.job_manager.JobRepository'):
+        scheduler = JobManager().scheduler
+    ran = threading.Event()
+    scheduler.start()
+    try:
+        scheduler.add_job(ran.set, 'interval', days=1,
+                          next_run_time=datetime.now(timezone.utc) - timedelta(minutes=5))
+        assert ran.wait(3)
+    finally:
+        scheduler.shutdown(wait=False)
+
+
+def test_a_scheduled_run_that_fails_before_its_history_row_still_shows_in_the_history():
+    """Executors that cannot even initialise return a failed result without an execution id."""
+    executor = AsyncMock(return_value=SimpleNamespace(success=False, results_count=0, requested_count=0,
+                                                      error_message='Initialization failed', execution_id=None))
+    manager = make_manager(executor=executor)
+    report, _ = run(manager)
+    assert report['status'] == 'failed'
+    manager.repository.log_execution_start.assert_called_once_with(1)
+    manager.repository.finish_execution_if_open.assert_called_once_with(55, 'failed', 'Initialization failed')

@@ -6,6 +6,7 @@ from contextlib import AsyncExitStack
 from api_service.jobs.discover_automation import ExecutionResult
 from api_service.jobs.trakt_recommendations_automation import TraktRecommendationsAutomation
 from api_service.db.database_manager import DatabaseManager
+from api_service.exceptions.api_exceptions import LibraryUnreadError
 from api_service.services.config_service import ConfigService
 from api_service.services.public_lists import PublicListError, build_list_client, normalize_list_item, parse_list_url
 
@@ -47,12 +48,16 @@ class ListImportAutomation(TraktRecommendationsAutomation):
         validate_list_job(self.job_data)
         try:
             await super()._initialize_components(dry_run=dry_run)
-            # List imports always exclude owned/requested titles, regardless of global opt-outs.
-            self.seer_client.exclude_downloaded = True
-            self.seer_client.exclude_requested = True
         except Exception:
             await self._close_clients()
             raise
+
+    async def _load_existing_content(self):
+        # List imports always exclude owned/requested titles, regardless of global opt-outs.
+        # Set before loading: with the opt-out on, the library would not be read at all.
+        self.seer_client.exclude_downloaded = True
+        self.seer_client.exclude_requested = True
+        return await super()._load_existing_content()
 
     async def _close_clients(self):
         for client in (self.seer_client, self.tmdb_client, self.trakt_client):
@@ -176,5 +181,6 @@ async def execute_list_import_job(job_id, overrides=None, execution_id=None):
         automation = await ListImportAutomation.create(job_id, overrides=overrides)
         return await automation.run(execution_id=execution_id)
     except Exception as exc:
-        message = str(exc) if isinstance(exc, PublicListError) else 'Could not initialize list import.'
+        message = (str(exc) if isinstance(exc, (PublicListError, LibraryUnreadError))
+                   else 'Could not initialize list import.')
         return ExecutionResult(False, 0, 0, error_message=message)

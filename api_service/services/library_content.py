@@ -17,6 +17,7 @@ possible:
 from typing import Any, Dict, Optional, Set
 
 from api_service.config.logger_manager import LoggerManager
+from api_service.exceptions.api_exceptions import LibraryUnreadError
 
 logger = LoggerManager.get_logger(__name__)
 
@@ -65,6 +66,7 @@ async def load_media_server_content(env_vars: Dict[str, Any]) -> Dict[str, Set[s
         matching media-server URL, token and library selection.
     :return: Dict mapping 'movie' / 'tv' to sets of TMDB ID strings; empty when
         no supported media server is configured.
+    :raises LibraryUnreadError: When part of the library could not be read.
     """
     provider = str(env_vars.get("SELECTED_SERVICE") or "").lower()
     max_content = int(env_vars.get("MAX_CONTENT_CHECKS") or 10)
@@ -142,12 +144,15 @@ async def load_library_content(
     env_vars: Dict[str, Any],
     seer_client=None,
     media_server_content: Optional[Dict[str, Set[str]]] = None,
+    unread: Optional[Exception] = None,
 ) -> Dict[str, Set[str]]:
     """Return the TMDB IDs already in the library, from the media server and Seer.
 
     Makes no request when "Exclude Downloaded Content" is off, because nothing
     would be checked against the result. Each source is best-effort: if one
-    fails, the other is still used, and this function never raises.
+    fails, the others are still used. Only when the media server could not be read
+    and Seer knows no available title either does it raise, because an unread
+    library must never look empty: the caller would request titles already there.
 
     :param env_vars: Runtime configuration (see :func:`load_media_server_content`).
         Its ``EXCLUDE_DOWNLOADED`` value applies when there is no Seer client.
@@ -156,7 +161,9 @@ async def load_library_content(
         in which case only the media server is used.
     :param media_server_content: Media-type keyed TMDB ID sets the caller already
         loaded from the media server. When given, the library is not scanned again.
+    :param unread: Why ``media_server_content`` is incomplete, when it is.
     :return: Dict mapping 'movie' / 'tv' to sets of TMDB ID strings.
+    :raises LibraryUnreadError: When owned titles cannot be told apart; it carries those that are known.
     """
     if seer_client is not None:
         exclude_downloaded = seer_client.exclude_downloaded
@@ -170,15 +177,24 @@ async def load_library_content(
         try:
             media_server_content = await load_media_server_content(env_vars)
         except Exception as exc:
-            logger.warning("Could not load the media server library; using Seer availability only: %s", exc)
-            media_server_content = {}
+            unread = exc
+            media_server_content = existing_content_to_sets(getattr(exc, "content", None))
     content = merge_content_sets({}, media_server_content)
 
+    seer_content: Dict[str, Set[str]] = {}
     if seer_client is not None:
         try:
-            merge_content_sets(content, await seer_client.get_available_tmdb_ids())
+            seer_content = await seer_client.get_available_tmdb_ids()
+            merge_content_sets(content, seer_content)
         except Exception as exc:
             logger.warning("Could not load available titles from Seer; using the media server library only: %s", exc)
 
     merge_content_sets(content, await load_arr_content(env_vars))
+    if unread is not None:
+        reason = str(unread) or type(unread).__name__
+        if not any(seer_content.values()):
+            raise LibraryUnreadError(
+                f"Titles already in your library cannot be excluded, so nothing was requested ({reason}).", content,
+            ) from unread
+        logger.warning("The media server library is incomplete; relying on Seer availability: %s", reason)
     return content

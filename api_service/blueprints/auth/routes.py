@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, request, jsonify, make_response, g
 
-from api_service.auth.auth_service import AuthService, MIN_PASSWORD_LENGTH, REFRESH_TOKEN_EXPIRE_DAYS
+from api_service.auth.auth_service import AuthService, REFRESH_TOKEN_EXPIRE_DAYS
 from api_service.auth.limiter import limiter
 from api_service.auth.middleware import (
     _local_bypass_allowed,
@@ -227,8 +227,9 @@ def setup():
         return jsonify({"error": "Username and password are required"}), 400
     if len(username) > 64:
         return jsonify({"error": "Username must be 64 characters or fewer"}), 400
-    if len(password) < MIN_PASSWORD_LENGTH:
-        return jsonify({"error": f"Password must be at least {MIN_PASSWORD_LENGTH} characters"}), 400
+    password_error = AuthService.password_error(password)
+    if password_error:
+        return jsonify({"error": password_error}), 400
 
     password_hash = AuthService.hash_password(password)
     # Requests run concurrently: re-check under the lock so two setups cannot both create an admin.
@@ -468,8 +469,9 @@ def register():
         return jsonify({"error": "Username and password are required"}), 400
     if len(username) > 64:
         return jsonify({"error": "Username must be 64 characters or fewer"}), 400
-    if len(password) < MIN_PASSWORD_LENGTH:
-        return jsonify({"error": f"Password must be at least {MIN_PASSWORD_LENGTH} characters"}), 400
+    password_error = AuthService.password_error(password)
+    if password_error:
+        return jsonify({"error": password_error}), 400
 
     password_hash = AuthService.hash_password(password)
     db = DatabaseManager()
@@ -605,8 +607,9 @@ def update_me():
     if new_password:
         if not current_password:
             return jsonify({"error": "Current password is required"}), 400
-        if len(new_password) < MIN_PASSWORD_LENGTH:
-            return jsonify({"error": f"Password must be at least {MIN_PASSWORD_LENGTH} characters"}), 400
+        password_error = AuthService.password_error(new_password)
+        if password_error:
+            return jsonify({"error": password_error}), 400
         user = db.get_auth_user_by_id(user_id)
         if not user or not AuthService.verify_password(current_password, user["password_hash"]):
             return jsonify({"error": "Current password is incorrect"}), 401

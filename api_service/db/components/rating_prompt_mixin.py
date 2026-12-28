@@ -133,18 +133,26 @@ class RatingPromptMixin:
     def set_personal_notification(self, user_id, config):
         """Save (or with None, remove) a user's own notification destination.
 
+        Keep the saved availability preference when the caller omits it.
         Under the same lock and in the same UPDATE: while the rating-prompt channel is Telegram, a changed
         bot/chat (or removal) bumps the generation, and removal also switches those prompts off (the rest of
         the saved settings, including Discord credentials, is kept).
+
+        :return: The saved notification settings, an empty dict after removal, or None for a missing user.
         """
         def change(notify, raw_config, _generation):
+            updated = dict(config) if config is not None else None
+            if updated is not None:
+                updated.setdefault('availability_enabled', notify.get('availability_enabled', True))
             if not raw_config:
-                return config, _KEEP, False
+                return updated, _KEEP, False
             current = normalize_rating_prompt_config(raw_config)
-            bump = delivery_identity(notify, current) != delivery_identity(config or {}, current)
-            disable = config is None and current['channel'] == 'telegram' and raw_config.get('enabled')
-            return config, ({**raw_config, 'enabled': False} if disable else _KEEP), bump
-        self._change_delivery_identity(user_id, change)
+            bump = delivery_identity(notify, current) != delivery_identity(updated or {}, current)
+            disable = updated is None and current['channel'] == 'telegram' and raw_config.get('enabled')
+            return updated, ({**raw_config, 'enabled': False} if disable else _KEEP), bump
+
+        saved = self._change_delivery_identity(user_id, change)
+        return saved[0] if saved else None
 
     # ── settings (auth_users.rating_prompt_config, JSON) ───────────────────
 

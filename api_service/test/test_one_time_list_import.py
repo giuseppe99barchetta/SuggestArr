@@ -107,11 +107,16 @@ async def test_transient_queue_preserves_identity_approval_profiles_and_duplicat
 
 @pytest.mark.asyncio
 async def test_unsaved_factory_enforces_exclusions_and_creates_no_job(repo, monkeypatch):
-    from api_service.jobs import list_import_automation
+    from api_service.jobs import list_import_automation, trakt_recommendations_automation
     from api_service.jobs.trakt_recommendations_automation import TraktRecommendationsAutomation
     async def initialize(instance, dry_run=False):
         instance.seer_client = MagicMock(exclude_downloaded=False, exclude_requested=False)
+        await instance._load_existing_content()
+
+    async def load_library(env_vars, seer_client):
+        assert seer_client.exclude_downloaded, 'with the opt-out on, the library is not read'
     monkeypatch.setattr(TraktRecommendationsAutomation, '_initialize_components', initialize)
+    monkeypatch.setattr(trakt_recommendations_automation, 'load_library_content', load_library)
     monkeypatch.setattr(list_import_automation, 'DatabaseManager', lambda: repo.db)
     monkeypatch.setattr(list_import_automation.ConfigService, 'get_runtime_config', lambda: {})
     instance = await ListImportAutomation.from_config(CONFIG, 7, dry_run=True)

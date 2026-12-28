@@ -884,6 +884,11 @@ class TestAuthSetupEndpoint(_AuthBlueprintBase):
                                       "password": "x" * (MIN_PASSWORD_LENGTH - 1)})
         self.assertEqual(resp.status_code, 400)
 
+    def test_setup_and_registration_refuse_a_password_bcrypt_cannot_hash(self):
+        for path in ('/api/auth/setup', '/api/auth/register'):
+            resp = self.client.post(path, json={"username": "admin", "password": "x" * 73})
+            self.assertIn(resp.status_code, (400, 403), path)
+
     def test_setup_enforces_max_username_length(self):
         resp = self.client.post('/api/auth/setup',
                                 json={"username": "a" * 65,

@@ -1,6 +1,7 @@
 """DB side of tools/upgrade_check.sh: reset | seed | verify. Connection from DB_TYPE/DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME
 (sqlite: DB_NAME is the file path). Needs the project's drivers (psycopg2, mysql-connector)."""
 import os
+import re
 import sqlite3
 import sys
 
@@ -81,12 +82,13 @@ def reset():
 
 
 def seed():
-    """Drop the per-title key the release creates, then insert the dirty rows."""
+    """Drop whatever unique key the release creates, then insert the dirty rows."""
     if t == "sqlite":  # no DROP CONSTRAINT: rebuild the table without the key
         c = conn()
         sql = c.execute("SELECT sql FROM sqlite_master WHERE name='pending_requests'").fetchone()[0]
-        assert "UNIQUE(tmdb_id, media_type)" in sql, sql
-        c.executescript("ALTER TABLE pending_requests RENAME TO p_old;" + sql.replace("UNIQUE(tmdb_id, media_type)", "CHECK(1)")
+        bare, dropped = re.subn(r"UNIQUE\s*\([^)]*\)", "CHECK(1)", sql)
+        assert dropped == 1, sql
+        c.executescript("ALTER TABLE pending_requests RENAME TO p_old;" + bare
                         + "; INSERT INTO pending_requests SELECT * FROM p_old; DROP TABLE p_old;")
         c.close()
     elif t == "postgres":
@@ -94,7 +96,8 @@ def seed():
                 "AND constraint_type='UNIQUE'")[0][0]
         run(f'ALTER TABLE pending_requests DROP CONSTRAINT "{n}"')
     else:
-        run("ALTER TABLE pending_requests DROP INDEX uniq_pending_tmdb_media_type")
+        for n in {r[2] for r in run("SHOW INDEX FROM pending_requests") if not int(r[1]) and r[2] != "PRIMARY"}:
+            run(f"ALTER TABLE pending_requests DROP INDEX `{n}`")
     assert key_columns() == [], key_columns()
     for row in ROWS:
         run(f"INSERT INTO pending_requests (tmdb_id, media_type, user_id, payload, status) "

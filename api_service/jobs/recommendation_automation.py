@@ -10,6 +10,7 @@ from api_service.config.logger_manager import LoggerManager
 from api_service.services.config_service import ConfigService
 from api_service.db.database_manager import DatabaseManager
 from api_service.db.job_repository import JobRepository
+from api_service.exceptions.api_exceptions import LibraryUnreadError
 from api_service.handler.jellyfin_handler import JellyfinHandler
 from api_service.handler.plex_handler import PlexHandler
 from api_service.services.trakt.media_user_augmentor import MediaUserTraktAugmentor
@@ -459,6 +460,24 @@ class RecommendationAutomation:
             )
         return users
 
+    @staticmethod
+    async def _load_library(client):
+        """Load the library of a media-server client, keeping what could be read.
+
+        Args:
+            client: JellyfinClient or PlexClient.
+
+        Returns:
+            LibraryUnreadError when part of the library could not be read, otherwise None. The run decides
+            in ``add_available_content`` whether Seer's availability can stand in for it.
+        """
+        try:
+            await client.init_existing_content()
+        except LibraryUnreadError as exc:
+            client.existing_content = exc.content
+            return exc
+        return None
+
     async def _init_jellyfin_handler(
         self, seer_client, tmdb_client, max_similar_movie, max_similar_tv,
         selected_users, max_content, use_llm=None,
@@ -484,7 +503,7 @@ class RecommendationAutomation:
             max_content,
             jellyfin_libraries
         )
-        await jellyfin_client.init_existing_content()
+        library_unread = await self._load_library(jellyfin_client)
 
         # Build library anime map
         jellyfin_anime_map = {}
@@ -518,6 +537,7 @@ class RecommendationAutomation:
             feedback_media_service=self.env_vars.get('SELECTED_SERVICE'),
             watched_history_repository=self.db_manager,
         )
+        self.media_handler.library_unread = library_unread
         self.logger.info("Jellyfin handler initialized")
 
     async def _init_plex_handler(
@@ -546,7 +566,7 @@ class RecommendationAutomation:
             library_ids=plex_libraries,
             user_ids=selected_users
         )
-        await plex_client.init_existing_content()
+        library_unread = await self._load_library(plex_client)
 
         # Build library anime map
         plex_anime_map = {}
@@ -581,6 +601,7 @@ class RecommendationAutomation:
             feedback_media_service=self.env_vars.get('SELECTED_SERVICE'),
             watched_history_repository=self.db_manager,
         )
+        self.media_handler.library_unread = library_unread
         self.logger.info("Plex handler initialized")
 
     async def run(self, dry_run: bool = False, execution_id=None) -> ExecutionResult:
