@@ -139,5 +139,9 @@ class CleanupMixin:
                 f"DELETE FROM requests WHERE tmdb_request_id = {placeholder} AND media_type = {placeholder} AND requested_by = 'SuggestArr'",
                 (str(tmdb_id), media_type),
             )
+            cursor.execute(
+                f"DELETE FROM ai_search_requests WHERE tmdb_id = {placeholder} AND media_type = {placeholder}",
+                (str(tmdb_id), media_type),
+            )
             conn.commit()
 

@@ -10,6 +10,7 @@ from api_service.exceptions.database_exceptions import DatabaseError
 MYSQL_LONG_TEXT_COLUMNS = {
     'ai_search_feedback': ('rationale',),
     'ai_search_history': ('query',),
+    'ai_search_requests': ('rationale',),
     'cleanup_settings': ('last_run_summary',),
     'discover_jobs': ('user_ids', 'request_profiles', 'filters', 'schedule_value'),
     'integrations': ('config_json',),
@@ -395,6 +396,20 @@ class SchemaManager:
                     external_username TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE (provider, external_user_id)
+                )
+            """,
+            # Who asked for a title through AI Search. ``requests`` keeps one row per title, so it
+            # cannot hold a second person asking for the same one.
+            'ai_search_requests': """
+                CREATE TABLE IF NOT EXISTS ai_search_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    media_user_identity_id INTEGER NOT NULL,
+                    media_type VARCHAR(16) NOT NULL,
+                    tmdb_id VARCHAR(32) NOT NULL,
+                    rationale TEXT,
+                    requested_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (media_user_identity_id) REFERENCES media_user_identities(id) ON DELETE CASCADE,
+                    UNIQUE (media_user_identity_id, media_type, tmdb_id)
                 )
             """,
             'trakt_account_links': """
@@ -1299,6 +1314,11 @@ class SchemaManager:
                     "UNIQUE (media_user_identity_id, tmdb_id, media_type)",
                     "UNIQUE KEY uniq_watched_media (media_user_identity_id, tmdb_id(64), media_type(16))"
                 )
+            elif table_name == 'ai_search_requests':
+                # Joined to requests, whose collation is the database default of when it was created.
+                # MySQL refuses to compare two collations, but converts an ascii column to any of them.
+                query = query.replace("media_type VARCHAR(16)", "media_type VARCHAR(16) CHARACTER SET ascii")
+                query = query.replace("tmdb_id VARCHAR(32)", "tmdb_id VARCHAR(32) CHARACTER SET ascii")
             elif table_name == 'suggestion_blacklist':
                 query = """
                     CREATE TABLE IF NOT EXISTS suggestion_blacklist (

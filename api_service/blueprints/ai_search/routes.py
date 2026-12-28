@@ -68,6 +68,8 @@ def _record_local_request(media_type, tmdb_id, metadata, rationale):
 
     Each write is isolated: a failure is logged and never turns the success into an
     error, and a metadata failure does not skip recording the request.
+    The requester is stored only through their verified media account; without one the
+    request stays without an owner.
 
     Args:
         media_type: 'movie' or 'tv'.
@@ -89,6 +91,15 @@ def _record_local_request(media_type, tmdb_id, metadata, rationale):
         db.save_request(media_type, str(tmdb_id), "ai_search", None, rationale=rationale)
     except Exception as exc:
         logger.error("AI search: could not record request for %s %s: %s", media_type, tmdb_id, exc)
+    try:
+        provider = _configured_provider()
+        profile = _verified_media_profile(db, provider)
+        if profile:
+            identity = db.upsert_media_user_identity(
+                provider, str(profile["external_user_id"]), profile.get("external_username"))
+            db.save_ai_search_requester(identity["id"], media_type, str(tmdb_id), rationale)
+    except Exception as exc:
+        logger.error("AI search: could not record who requested %s %s: %s", media_type, tmdb_id, exc)
 
 
 @ai_search_bp.before_request

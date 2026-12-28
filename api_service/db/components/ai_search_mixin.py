@@ -3,6 +3,8 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 
+from api_service.db.recap_repository import insert_ignore
+
 
 def _wall_clock(value) -> Optional[datetime]:
     """Read a database time (datetime or SQLite text) as a naive wall-clock time.
@@ -287,60 +289,102 @@ class AiSearchMixin:
             cursor.execute(f"DELETE FROM ai_search_history WHERE user_id = {ph}", (user_id,))
             conn.commit()
 
-    def _user_ids_filter(self, column: str, user_ids: Optional[List[str]]) -> tuple:
-        """Build the SQL condition keeping only requests of the given media users.
+    def save_ai_search_requester(self, identity_id: int, media_type: str, tmdb_id: str,
+                                 rationale: Optional[str]) -> None:
+        """Remember that a media account asked for a title through AI Search, keeping its first request.
 
-        :param column: Column holding the media-user id.
-        :param user_ids: Ids to keep; None means no restriction, an empty list matches nothing.
-        :return: ``(condition starting with ' AND ' or '', params)``. Rows without a user never match a list.
+        :param identity_id: ``media_user_identities`` id of the requester's verified account.
+        :param media_type: 'movie' or 'tv'.
+        :param tmdb_id: TMDb id of the requested title.
+        :param rationale: What this person searched for.
         """
-        if user_ids is None:
-            return '', []
-        if not user_ids:
-            return ' AND 1=0', []
         ph = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
-        return f" AND {column} IN ({','.join([ph] * len(user_ids))})", [str(user_id) for user_id in user_ids]
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                insert_ignore(self.db_type, 'ai_search_requests',
+                              'media_user_identity_id, media_type, tmdb_id, rationale',
+                              f'VALUES ({ph}, {ph}, {ph}, {ph})'),
+                (identity_id, media_type, str(tmdb_id), rationale))
+            conn.commit()
+
+    def _in_filter(self, column: str, values: Optional[List[Any]]) -> tuple:
+        """Build the SQL condition keeping only rows whose column holds one of the values.
+
+        :param column: Column to compare.
+        :param values: Values to keep; an empty list matches nothing.
+        :return: ``(condition, params)``. NULL never matches.
+        """
+        if not values:
+            return '1=0', []
+        ph = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
+        return f"{column} IN ({','.join([ph] * len(values))})", list(values)
+
+    def _own_ai_requests(self, identity_ids: List[int]) -> tuple:
+        """Subquery with the AI Search requests of some media accounts, one row per title.
+
+        One person can hold accounts on two servers; a single row per title keeps joins from
+        counting it twice.
+
+        :param identity_ids: ``media_user_identities`` ids; an empty list gives no rows.
+        :return: ``(parenthesised SELECT, params)``.
+        """
+        condition, params = self._in_filter('media_user_identity_id', identity_ids)
+        return ("""(SELECT media_type, tmdb_id, rationale, requested_at FROM ai_search_requests
+                     WHERE id IN (SELECT MAX(id) FROM ai_search_requests
+                                  WHERE """ + condition + ' GROUP BY media_type, tmdb_id))', params)
 
     def get_ai_search_requests(self, page: int = 1, per_page: int = 12, sort_by: str = 'date-desc',
-                               user_ids: Optional[List[str]] = None) -> Dict[str, Any]:
+                               identity_ids: Optional[List[int]] = None) -> Dict[str, Any]:
         """Get requests made via AI Search, paginated and sorted.
+
+        A restricted list shows each title with that person's own search and date, even when
+        someone else, or a job, had requested the title first.
 
         :param page: Page number (1-based).
         :param per_page: Results per page.
         :param sort_by: Sort key - one of 'date-desc', 'date-asc', 'title-asc', 'title-desc'.
-        :param user_ids: Media-user ids to restrict to, or None for every request.
+        :param identity_ids: ``media_user_identities`` ids to restrict to, or None for every request.
         :return: Dict with 'data', 'total', 'total_pages', 'current_page', 'per_page'.
         """
         self.logger.debug("Retrieving AI search requests: page=%d, per_page=%d, sort_by=%s", page, per_page, sort_by)
 
+        if identity_ids is None:
+            asked, source, params = 'r', '', []
+            condition = "AND r.tmdb_source_id = 'ai_search'"
+        else:
+            own, params = self._own_ai_requests(identity_ids)
+            asked, condition = 'o', ''
+            source = f"JOIN {own} o ON o.tmdb_id = r.tmdb_request_id AND o.media_type = r.media_type"
+
         sort_mapping = {
-            'date-desc': 'r.requested_at DESC',
-            'date-asc': 'r.requested_at ASC',
+            'date-desc': f'{asked}.requested_at DESC',
+            'date-asc': f'{asked}.requested_at ASC',
             'title-asc': 'm.title ASC',
             'title-desc': 'm.title DESC',
         }
-        order_by_clause = sort_mapping.get(sort_by, 'r.requested_at DESC')
+        order_by_clause = sort_mapping.get(sort_by, sort_mapping['date-desc'])
         placeholder = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
-
-        user_filter, user_params = self._user_ids_filter('r.user_id', user_ids)
 
         count_query = f"""
             SELECT COUNT(*)
             FROM requests r
+            {source}
             JOIN metadata m ON r.tmdb_request_id = m.media_id AND r.media_type = m.media_type
             WHERE r.requested_by = 'SuggestArr'
-            AND r.tmdb_source_id = 'ai_search'{user_filter}
+            {condition}
         """
 
         select_query = f"""
             SELECT
-                r.tmdb_request_id, r.media_type, r.requested_at, r.rationale,
+                r.tmdb_request_id, r.media_type, {asked}.requested_at, {asked}.rationale,
                 m.title, m.overview, m.poster_path, m.release_date, m.rating,
                 m.backdrop_path, m.logo_path
             FROM requests r
+            {source}
             JOIN metadata m ON r.tmdb_request_id = m.media_id AND r.media_type = m.media_type
             WHERE r.requested_by = 'SuggestArr'
-            AND r.tmdb_source_id = 'ai_search'{user_filter}
+            {condition}
             ORDER BY {order_by_clause}
             LIMIT {placeholder} OFFSET {placeholder}
         """
@@ -348,11 +392,11 @@ class AiSearchMixin:
         with self.get_connection() as conn:
             cursor = conn.cursor()
 
-            cursor.execute(count_query, tuple(user_params))
+            cursor.execute(count_query, tuple(params))
             total = (cursor.fetchone() or [0])[0]
 
             offset = (page - 1) * per_page
-            cursor.execute(select_query, (*user_params, per_page, offset))
+            cursor.execute(select_query, (*params, per_page, offset))
             rows = cursor.fetchall()
 
         items = []
@@ -380,25 +424,36 @@ class AiSearchMixin:
             "per_page": per_page,
         }
 
-    def get_requests_stats(self, user_ids: Optional[List[str]] = None) -> Dict[str, Any]:
+    def get_requests_stats(self, user_ids: Optional[List[str]] = None,
+                           identity_ids: Optional[List[int]] = None) -> Dict[str, Any]:
         """Get statistics about requests: total, today, this week, and this month counts.
 
         :param user_ids: Media-user ids to restrict to, or None for every request.
+        :param identity_ids: With ``user_ids``, also count the AI Search requests of these
+            ``media_user_identities`` ids. A title is counted once however it was requested.
         :return: Dict with the current counts and, under 'previous', their trend baseline.
         """
         self.logger.debug("Retrieving request statistics")
-        user_filter, user_params = self._user_ids_filter('user_id', user_ids)
+        table, params = 'requests', []
+        if user_ids is not None:
+            own, own_params = self._own_ai_requests(identity_ids or [])
+            condition, user_params = self._in_filter('r.user_id', [str(user_id) for user_id in user_ids])
+            table = f"""(SELECT r.requested_by, COALESCE(o.requested_at, r.requested_at) AS requested_at
+                         FROM requests r
+                         LEFT JOIN {own} o ON o.tmdb_id = r.tmdb_request_id AND o.media_type = r.media_type
+                         WHERE {condition} OR o.tmdb_id IS NOT NULL) mine"""
+            params = [*own_params, *user_params]
 
         with self.get_connection() as conn:
             cursor = conn.cursor()
 
             # Total requests query
             total_query = f"""
-                SELECT COUNT(*) FROM requests
-                WHERE requested_by = 'SuggestArr'{user_filter}
+                SELECT COUNT(*) FROM {table}
+                WHERE requested_by = 'SuggestArr'
             """
 
-            cursor.execute(total_query, tuple(user_params))
+            cursor.execute(total_query, tuple(params))
             total_result = cursor.fetchone()
             total = total_result[0] if total_result else 0
 
@@ -409,8 +464,8 @@ class AiSearchMixin:
             since = min(previous for _, previous in period_starts(now).values())
             ph = '%s' if self.db_type in ['mysql', 'mariadb', 'postgres'] else '?'
             cursor.execute(
-                f"SELECT requested_at FROM requests WHERE requested_by = 'SuggestArr' AND requested_at >= {ph}{user_filter}",
-                (since.strftime('%Y-%m-%d %H:%M:%S'), *user_params),
+                f"SELECT requested_at FROM {table} WHERE requested_by = 'SuggestArr' AND requested_at >= {ph}",
+                (*params, since.strftime('%Y-%m-%d %H:%M:%S')),
             )
             moments = [moment for moment in (_wall_clock(row[0]) for row in cursor.fetchall()) if moment]
             counts = period_counts(moments, now)

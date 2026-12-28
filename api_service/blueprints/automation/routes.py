@@ -200,6 +200,11 @@ def _visible_request_user_ids(db):
         db, g.current_user, load_env_vars(), request.args.get('user_id', ''))
 
 
+def _visible_ai_identity_ids(db):
+    return request_scope.visible_ai_identity_ids(
+        db, g.current_user, load_env_vars(), request.args.get('user_id', ''))
+
+
 @automation_bp.route('/requests/workflow', methods=['GET'])
 def request_workflow():
     status = request.args.get('status', 'awaiting_approval')
@@ -491,7 +496,7 @@ def get_ai_requests():
 
         db_manager = DatabaseManager()
         result = db_manager.get_ai_search_requests(
-            page=page, per_page=per_page, sort_by=sort_by, user_ids=_visible_request_user_ids(db_manager))
+            page=page, per_page=per_page, sort_by=sort_by, identity_ids=_visible_ai_identity_ids(db_manager))
         _localize(db_manager, (result.get('data') or [], [('request_id', 'media_type', 'title', 'overview')]))
         return jsonify(result), 200
     except Exception as e:
@@ -504,7 +509,8 @@ def get_requests_stats():
     """Get statistics for automation requests."""
     try:
         db_manager = DatabaseManager()
-        stats = db_manager.get_requests_stats(user_ids=_visible_request_user_ids(db_manager))
+        stats = db_manager.get_requests_stats(
+            user_ids=_visible_request_user_ids(db_manager), identity_ids=_visible_ai_identity_ids(db_manager))
         return jsonify(stats), 200
     except Exception as e:
         logger.error(f"Error retrieving request stats: {e}", exc_info=True)
