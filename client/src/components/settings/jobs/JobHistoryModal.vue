@@ -151,9 +151,10 @@ export default {
       }
       const durationMs = new Date(exec.finished_at) - new Date(exec.started_at);
       if (durationMs < 1000) return `${durationMs}ms`;
-      if (durationMs < 60000) return `${Math.round(durationMs / 1000)}s`;
-      const mins = Math.floor(durationMs / 60000);
-      const secs = Math.round((durationMs % 60000) / 1000);
+      const totalSeconds = Math.round(durationMs / 1000);
+      if (totalSeconds < 60) return `${totalSeconds}s`;
+      const mins = Math.floor(totalSeconds / 60);
+      const secs = totalSeconds % 60;
       return `${mins}m ${secs}s`;
     },
     async copyError(exec) {

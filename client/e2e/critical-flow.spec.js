@@ -633,3 +633,52 @@ test("a long Ready to watch row pages by whole cards with arrows instead of a sc
   expect(await row.evaluate(el => [...el.children].find(card => card.getBoundingClientRect().left >= el.getBoundingClientRect().left - 1).textContent)).toContain("Title 4");
   await ready.screenshot({ path: testInfo.outputPath("ready-row-paged.png") });
 });
+
+test("job history rounds durations across minute boundaries", async ({ page }) => {
+  const cases = [
+    { duration: -1000, expected: "-1000ms" },
+    { duration: 0, expected: "0ms" },
+    { duration: 999, expected: "999ms" },
+    { duration: 1000, expected: "1s" },
+    { duration: 1500, expected: "2s" },
+    { duration: 59499, expected: "59s" },
+    { duration: 59500, expected: "1m 0s" },
+    { duration: 59999, expected: "1m 0s" },
+    { duration: 60000, expected: "1m 0s" },
+    { duration: 60500, expected: "1m 1s" },
+    { duration: 119499, expected: "1m 59s" },
+    { duration: 119500, expected: "2m 0s" },
+    { duration: 119999, expected: "2m 0s" },
+    { duration: 120000, expected: "2m 0s" },
+    { duration: 3599499, expected: "59m 59s" },
+    { duration: 3599500, expected: "60m 0s" },
+    { duration: 86459999, expected: "1441m 0s" },
+  ];
+  const start = Date.parse("2026-01-01T00:00:00.000Z");
+  const history = cases.map(({ duration }, index) => ({
+    id: index + 1, job_id: 7, job_name: `Duration ${index}`,
+    started_at: new Date(start).toISOString(), finished_at: new Date(start + duration).toISOString(),
+    status: "completed", results_count: 0, requested_count: 0,
+  }));
+  history.push(
+    { id: 18, job_name: "Still running", status: "running", started_at: new Date(start).toISOString(), finished_at: null },
+    { id: 19, job_name: "Missing finish", status: "failed", started_at: new Date(start).toISOString(), finished_at: null },
+  );
+
+  await mockApi(page);
+  await page.route("http://localhost:5000/api/jobs/history**", route => route.fulfill({
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "http://127.0.0.1:5173", "access-control-allow-credentials": "true" },
+    body: JSON.stringify({ status: "success", history }),
+  }));
+  await signIn(page);
+  await page.getByRole("link", { name: "Jobs", exact: true }).click();
+  await page.getByRole("button", { name: /Full history/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Run history" });
+  for (const [index, { expected }] of cases.entries()) {
+    const row = dialog.locator("li").filter({ has: page.getByText(`Duration ${index}`, { exact: true }) });
+    await expect(row).toContainText(` · ${expected}`);
+  }
+  await expect(dialog.locator("li").filter({ has: page.getByText("Still running", { exact: true }) })).toContainText(" · in progress");
+  await expect(dialog.locator("li").filter({ has: page.getByText("Missing finish", { exact: true }) })).toContainText(" · —");
+});
