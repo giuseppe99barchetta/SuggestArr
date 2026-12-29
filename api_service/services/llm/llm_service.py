@@ -410,6 +410,8 @@ def _is_response_format_rejection(exc: Exception) -> bool:
         "response_format" in detail_text
         or "json_object" in detail_text
         or "json_schema" in detail_text
+        # We never send tools: gateways such as LiteLLM turn response_format into a forced tool call
+        or "tool" in detail_text
     )
 
 

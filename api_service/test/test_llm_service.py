@@ -380,6 +380,33 @@ class TestCallWithValidation(unittest.IsolatedAsyncioTestCase):
         second_response_format = client.chat.completions.create.call_args_list[1][1]["response_format"]
         self.assertEqual(second_response_format["type"], "json_object")
 
+    async def test_gateway_forced_tool_rejection_falls_back_to_plain_prompting(self):
+        """LiteLLM can turn response_format into a forced tool call, which some models reject."""
+        payload = json.dumps({"recommendations": [
+            {"title": "Dune", "year": 2021, "rationale": "Epic sci-fi", "source_title": None}
+        ]})
+        for message in (
+            'tool_choice: type "tool" and "any" are not supported for this model.',
+            "This model does not support forced tool use. Use automatic tool choice.",
+        ):
+            with self.subTest(message=message):
+                exc = Exception(message)
+                exc.status_code = 400
+                exc.body = {"error": {"type": "invalid_request_error", "message": message}}
+                client = self._make_client(exc, exc, _mock_openai_response(payload))
+
+                result = await _call_with_validation(
+                    client=client,
+                    model="claude-sonnet-5-6",
+                    messages=[{"role": "user", "content": "recommend"}],
+                    schema_cls=RecommendationList,
+                    max_retries=0,
+                )
+
+                self.assertEqual(result.recommendations[0].title, "Dune")
+                self.assertEqual(client.chat.completions.create.call_count, 3)
+                self.assertNotIn("response_format", client.chat.completions.create.call_args.kwargs)
+
     async def test_invalid_schema_triggers_retry_and_succeeds(self):
         bad_payload = json.dumps({"wrong_key": []})  # missing "recommendations"
         good_payload = json.dumps({"recommendations": [
