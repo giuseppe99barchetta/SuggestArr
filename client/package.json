@@ -39,5 +39,10 @@
     "last 2 versions",
     "not dead",
     "not ie 11"
-  ]
+  ],
+  "overrides": {
+    "postcss-html": {
+      "htmlparser2": "^12.0.0"
+    }
+  }
 }
