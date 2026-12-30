@@ -95,3 +95,13 @@ def test_usernames_are_fixed_when_the_proxy_names_the_account(db, mode, expected
         assert client.patch("/api/auth/me", json={"username": "bob" if expected == 403 else "alice"}).status_code == 200
 
 
+@pytest.mark.parametrize("action", ["preview", "runs"])
+def test_public_api_job_actions_need_the_jobs_page(action):
+    client = _app(v1.public_api_v1_bp, "/api/v1", NO_PAGES).test_client()
+    with patch.object(v1, "JobRepository") as repository, patch.object(v1, "JobManager") as manager:
+        response = client.post(f"/api/v1/jobs/1/{action}")
+    assert response.status_code == 403
+    repository.assert_not_called()
+    manager.get_instance.assert_not_called()
+
+
