@@ -172,6 +172,7 @@ def test_every_page_of_plex_episodes_is_read():
 @pytest.mark.parametrize('container', [
     {'Metadata': [_leaf(1, viewCount=1)], 'size': 1, 'totalSize': 2},
     {'Metadata': [_leaf(1, viewCount=1)]},
+    {'Metadata': [_leaf(1, viewCount=1)], 'size': 1},   # size is this page only: the server may cap pages
 ])
 def test_an_incomplete_plex_episode_list_is_unknown(container):
     shows = _plex([])

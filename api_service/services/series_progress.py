@@ -64,7 +64,7 @@ class SeriesProgress(RecapWatchSync):
     async def _all_items(self, url, headers, plex, params=None):
         """Every item of a list, page by page.
 
-        :raises ValueError: when the server does not deliver as many items as it says there are.
+        :raises ValueError: when the server gives no total, or does not deliver as many items as it says.
         """
         items = {}  # by id, so a server that ignores the offset cannot fill the count with repeats
         offset = 0
@@ -75,9 +75,6 @@ class SeriesProgress(RecapWatchSync):
             if plex:
                 box = payload.get('MediaContainer', {})
                 page, total = box.get('Metadata', []), box.get('totalSize')
-                # Without totalSize, only a page shorter than asked for is known to be the whole list.
-                if total is None and not offset and len(page) < PAGE_SIZE:
-                    total = box.get('size')
             else:
                 page, total = payload.get('Items', []), payload.get('TotalRecordCount')
             before = len(items)
