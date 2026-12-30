@@ -5,7 +5,7 @@ from api_service.utils.ssrf_guard import normalize_base_url
 
 from flask import Blueprint, g, jsonify, request
 
-from api_service.blueprints.users.routes import _reconcile_plex_account_id
+from api_service.blueprints.users.routes import PLEX_OWNER_UNKNOWN_ERROR, _reconcile_plex_account_id
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
 from api_service.services.config_service import ConfigService
@@ -182,6 +182,8 @@ def link_my_plex_account():
 
     db = DatabaseManager()
     external_user_id = _reconcile_plex_account_id(db, external_user_id)
+    if external_user_id is None:
+        return jsonify({"error": PLEX_OWNER_UNKNOWN_ERROR}), 503
     # Verified: the id comes from plex.tv after the user signed in as it.
     db.create_user_media_profile(
         _current_user_id(), "plex", external_user_id, external_username, access_token=None,

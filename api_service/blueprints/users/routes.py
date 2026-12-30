@@ -27,6 +27,7 @@ Security decisions
   the user (e.g. personalised recommendations).
 """
 import time
+from typing import Optional
 
 from api_service.services.http import sync_client as http_requests
 from api_service.utils.ssrf_guard import normalize_base_url
@@ -48,6 +49,7 @@ from api_service.jobs.rating_prompts import send_test_message
 from api_service.services.watch_history_sync import identity_for_user, selected_provider
 from api_service.utils.ssrf_guard import validate_url
 from api_service.services.plex.account_resolver import (
+    PLEX_OWNER_ID,
     canonical_plex_account_id,
     get_plex_owner_account_id,
 )
@@ -73,6 +75,8 @@ _PLEX_VERSION = "1.0"
 # shortcut: kept in memory, fine for the single uvicorn process; move to the DB if
 # SuggestArr ever runs several workers. A restart mid-link just means linking again.
 _PLEX_PIN_TTL_S = 30 * 60
+
+PLEX_OWNER_UNKNOWN_ERROR = "Could not verify the Plex server owner. Please try again."
 _issued_plex_pins: dict = {}
 
 
@@ -768,7 +772,7 @@ def plex_oauth_start():
     return jsonify({"pin_id": pin_id, "auth_url": auth_url}), 200
 
 
-def _reconcile_plex_account_id(db, plex_account_id: str) -> str:
+def _reconcile_plex_account_id(db, plex_account_id: str) -> Optional[str]:
     """Map a plex.tv account id onto the id this Plex server uses.
 
     The server owner is a local account, so their plex.tv id is absent from
@@ -776,14 +780,31 @@ def _reconcile_plex_account_id(db, plex_account_id: str) -> str:
     user. When the ids differ, any identity already created under the plex.tv
     id is renamed rather than abandoned, so watch-tracker links made before
     this reconciliation keep working without re-linking.
+
+    :param db: DatabaseManager-like object.
+    :param plex_account_id: The plex.tv account id being linked.
+    :return: The id to store, or None when nothing may be stored: the caller
+        already holds the owner's server id and the owner cannot be verified.
     """
-    resolved = canonical_plex_account_id(plex_account_id, get_plex_owner_account_id())
+    current_user_id = _current_user_id()
+    owner_account_id = get_plex_owner_account_id()
+    if owner_account_id is None and any(
+        profile["user_id"] == current_user_id
+        and str(profile.get("external_user_id")) == PLEX_OWNER_ID
+        for profile in db.get_media_profiles_by_provider("plex")
+    ):
+        logger.warning(
+            "Plex server owner unknown; keeping the existing Plex link of user id=%s",
+            current_user_id,
+        )
+        return None
+
+    resolved = canonical_plex_account_id(plex_account_id, owner_account_id)
     if resolved == str(plex_account_id):
         return resolved
 
     # Links saved earlier may already hold the server id. Sharing it would merge
     # two accounts' requests and watch history, so that is left to an admin.
-    current_user_id = _current_user_id()
     for profile in db.get_media_profiles_by_provider("plex"):
         held_by_someone_else = (
             str(profile.get("external_user_id")) == resolved
@@ -834,6 +855,7 @@ def plex_oauth_poll():
     Response (200): { "status": "linked", "external_username": <str> }
     Response (400): { "error": "pin_id is required" }
     Response (502): { "error": "Could not reach Plex.tv" }
+    Response (503): { "error": "Could not verify the Plex server owner. Please try again." }
     """
     data = request.get_json(silent=True) or {}
     pin_id = data.get("pin_id")
@@ -878,6 +900,8 @@ def plex_oauth_poll():
 
     db = DatabaseManager()
     external_user_id = _reconcile_plex_account_id(db, plex_account_id)
+    if external_user_id is None:
+        return jsonify({"error": PLEX_OWNER_UNKNOWN_ERROR}), 503
     db.create_user_media_profile(
         _current_user_id(), "plex", external_user_id, external_username, access_token=auth_token,
         verified=True,
