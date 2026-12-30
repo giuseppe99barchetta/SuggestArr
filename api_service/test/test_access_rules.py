@@ -105,3 +105,14 @@ def test_public_api_job_actions_need_the_jobs_page(action):
     manager.get_instance.assert_not_called()
 
 
+def test_clients_cannot_create_system_jobs():
+    client = _app(job_routes.jobs_bp, "/api/jobs", ADMIN).test_client()
+    body = {"name": "n", "job_type": "discover", "media_type": "movie", "filters": {},
+            "schedule_type": "preset", "schedule_value": "daily", "enabled": False, "is_system": True}
+    with patch.object(job_routes, "JobRepository") as repository, patch.object(job_routes, "get_job_manager"):
+        repository.return_value.create_job.return_value = 1
+        response = client.post("/api/jobs", json=body)
+    assert response.status_code == 201, response.get_json()
+    assert not repository.return_value.create_job.call_args.args[0].get("is_system")
+
+
