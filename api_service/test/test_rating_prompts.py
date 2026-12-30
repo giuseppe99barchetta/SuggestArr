@@ -11,6 +11,7 @@ from flask import Flask, g
 
 from api_service.blueprints.users import routes
 from api_service.db import database_manager as dm_mod
+from api_service.db.components import rating_prompt_mixin as mixin
 from api_service.db.components.schema_manager import SchemaManager
 from api_service.db.database_manager import DatabaseManager
 from api_service.jobs import rating_prompts as job
@@ -260,6 +261,37 @@ def test_a_setting_saved_between_the_last_check_and_the_claim_stops_the_show(db,
     assert _asked(tg) == ['What did you think of Title 1 (2020)?']
     assert db.users_with_open_prompts() == [2] and len(db.eligible_rating_prompt_titles(
         2, me['id'], _ago(100), _ago(12))) == 1                     # the show is not claimed
+
+
+@pytest.mark.parametrize('destination_changes', [False, True])
+def test_a_setting_saved_while_the_claim_checks_it_only_passes_over_the_show(db, tg, destination_changes):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    _play(db, me, 1, 13)
+    normalize, saved = mixin.normalize_rating_prompt_config, []
+    claim = db.claim_rating_prompt
+
+    def saved_after_the_read(*args):
+        config = normalize(*args)
+        if not saved:
+            saved.append(True)
+            db.set_rating_prompt_config(2, True, 12, series_when='ended')
+            if destination_changes:
+                db.set_personal_notification(2, {'format': 'telegram', 'allow_private': True,
+                                                 'url': f'{tg.base}/sendMessage?chat_id=601'})
+        return config
+
+    def claim_during_a_save(*args, **kwargs):
+        if args[2]['media_type'] != 'tv':
+            return claim(*args, **kwargs)
+        with patch.object(mixin, 'normalize_rating_prompt_config', saved_after_the_read):
+            return claim(*args, **kwargs)
+
+    with patch.object(db, 'claim_rating_prompt', claim_during_a_save):
+        _run_prompts()
+    assert saved
+    # A new destination ends the run; a new rule for shows does not hold up the movie.
+    assert _asked(tg) == ([] if destination_changes else ['What did you think of Title 1 (2020)?'])
 
 
 def test_an_ongoing_show_is_rechecked_when_its_tmdb_answer_expires(db, tg):

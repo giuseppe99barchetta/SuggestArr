@@ -309,8 +309,8 @@ class RatingPromptMixin:
         :param series_when: For a show, the rule it was selected under; the row is inserted only while the
             saved settings still say so.
         :return: ``{id, nonce}`` when claimed, ``None`` when this title was already claimed for the user or the
-            rule for shows is another one now, ``False`` when the delivery destination changed since
-            ``generation`` was read (or the settings were saved while the rule was being checked).
+            settings a show was selected under changed, ``False`` when the delivery destination changed
+            since ``generation`` was read.
         """
         ph = self._ph()
         nonce = secrets.token_hex(8)
@@ -337,6 +337,10 @@ class RatingPromptMixin:
                 inserted = cursor.rowcount
                 conn.commit()
             if not inserted:
+                # Settings saved while the rule was being checked only rule out this show, not the destination.
+                if series_when is not None and generation in (
+                        None, self.get_rating_prompt_config(user_id)['generation']):
+                    return None
                 return False
         except Exception:
             # The UNIQUE constraint is the claim: a row already there means someone else got it first.

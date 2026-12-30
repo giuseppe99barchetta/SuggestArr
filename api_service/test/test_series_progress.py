@@ -226,11 +226,29 @@ def _show(status='Ended', **seasons):
     ([_ep(26, True, season=2), _ep(27, True, season=2)], {**_show(s2=2), 'numbers': {2: {26, 27}}}, True),
     ([_ep(26, True, season=2), _ep(28, True, season=2)], {**_show(s2=2), 'numbers': {2: {26, 27}}}, False),
     ([_ep(1, True, IndexNumberEnd=2)], _show(s1=2), True),                       # one file, two episodes
-    ([_ep(1, True)], {**_show(s1=1), 'numbers': {1: set()}}, False),              # TMDB lists no episode
     ([_ep(1, True)], _show(), False),
 ])
 def test_ended_only_needs_an_ended_show_and_all_of_its_episodes(episodes, show, expected):
     assert _ended(_jellyfin({'s1': ('10', episodes)}), {'10': show}) == {'10': expected}
+
+
+@pytest.mark.parametrize('count, numbers', [
+    (2, {1}),        # the season detail is cut short
+    (1, set()),
+    (None, set()),
+    (2, {1, None}),  # an episode without a number
+])
+def test_a_tmdb_season_that_contradicts_its_own_count_is_unreadable_and_remembered(count, numbers):
+    calls = []
+    for _ in range(2):
+        assert _ended(_jellyfin({'s1': ('10', [_ep(1, True)])}), {'10': {**_show(s1=count), 'numbers': {1: numbers}}},
+                      calls=calls) == {}
+    assert calls == ['10']
+
+
+def test_a_tmdb_season_without_a_count_goes_by_its_episode_list():
+    show = {**_show(s1=None), 'numbers': {1: {1}}}
+    assert _ended(_jellyfin({'s1': ('10', [_ep(1, True)])}), {'10': show}) == {'10': True}
 
 
 def test_ended_only_works_for_the_plex_owner():
@@ -282,6 +300,27 @@ def test_a_tmdb_lookup_that_hangs_is_given_up_remembered_and_the_next_show_is_re
          patch.object(series_progress, 'TMDB_TIMEOUT', 0.05), patch.object(series_progress, 'TIME_BUDGET', 2):
         for _ in range(2):
             assert _finished(library, tmdb_ids=['1', '2'], ended_only=True) == {'2': True}
+    assert calls == ['1', '2']
+
+
+@pytest.mark.parametrize('slow_call', ['get_tv_seasons', 'get_episode_numbers'])
+def test_a_tmdb_lookup_cut_off_by_the_run_budget_is_not_first_in_line_again(slow_call):
+    calls = []
+
+    def answer(name, value):
+        async def call(_self, tmdb_id, *_):
+            if name == slow_call:
+                calls.append(tmdb_id)
+                if tmdb_id == '1':
+                    await asyncio.sleep(60)
+            return value
+        return patch.object(series_progress.TMDbClient, name, call)
+
+    library = _jellyfin({sid: (sid, [_ep(1, True)]) for sid in ('1', '2')})
+    with answer('get_tv_seasons', _show(s1=1)), answer('get_episode_numbers', {1: {1}}):
+        with patch.object(series_progress, 'TIME_BUDGET', 0.2):  # ends before TMDB_TIMEOUT does
+            assert _finished(library, tmdb_ids=['1', '2'], ended_only=True) == {}
+        assert _finished(library, tmdb_ids=['1', '2'], ended_only=True) == {'2': True}
     assert calls == ['1', '2']
 
 

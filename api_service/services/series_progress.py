@@ -27,6 +27,11 @@ def tmdb_read_at(tmdb_id):
     return cached[1] if cached else None
 
 
+def _whole_season(numbers, count):
+    """Whether a season's episode numbers are all valid and as many as TMDB counts (None: count unknown)."""
+    return all(isinstance(n, int) for n in numbers) and (bool(numbers) if count is None else len(numbers) == count)
+
+
 class SeriesProgress(RecapWatchSync):
     """Read-only, per-account completion of shows on Jellyfin, Emby or Plex."""
 
@@ -93,29 +98,30 @@ class SeriesProgress(RecapWatchSync):
     async def _tmdb_show(self, tmdb, tmdb_id):
         """``{status, expected: {(season, number)}}`` of a show, or None when TMDB cannot tell; both are cached.
 
-        ``expected`` is only read for a show that is over, and is empty when TMDB's lists cannot vouch for it.
+        ``expected`` is only read for a show that is over. A season whose episode list contradicts its own count
+        makes the show unreadable.
         """
         cached = _tmdb_shows.get(tmdb_id)
         if cached and time.monotonic() - cached[1] < TMDB_CACHE_SECONDS:
             return cached[0]
+        known = None
         try:
             async with asyncio.timeout(TMDB_TIMEOUT):
                 show = await tmdb.get_tv_seasons(tmdb_id)
-                if show:
-                    expected = set()
-                    if show['status'] in ENDED_STATUSES:
-                        seasons = show['seasons']
-                        numbers = await tmdb.get_episode_numbers(tmdb_id, seasons)
-                        if numbers is None:
-                            show = None
-                        elif all(numbers[n] or seasons[n] == 0 for n in seasons):
-                            expected = {(n, number) for n in seasons for number in numbers[n]}
-                    show = show and {'status': show['status'], 'expected': expected}
+                if show and show['status'] not in ENDED_STATUSES:
+                    known = {'status': show['status'], 'expected': set()}
+                elif show:
+                    seasons = show['seasons']
+                    numbers = await tmdb.get_episode_numbers(tmdb_id, seasons)
+                    if numbers is not None and all(_whole_season(numbers[n], seasons[n]) for n in seasons):
+                        known = {'status': show['status'],
+                                 'expected': {(n, number) for n in seasons for number in numbers[n]}}
         except Exception as exc:
             self.logger.warning('Could not read a show from TMDb: %s', type(exc).__name__)
-            show = None
-        _tmdb_shows[tmdb_id] = (show, time.monotonic())
-        return show
+        finally:
+            # Also when the run's own budget cuts this lookup off, or the same show would use up every run.
+            _tmdb_shows[tmdb_id] = (known, time.monotonic())
+        return known
 
     async def _all_items(self, url, headers, plex, params=None):
         """Every item of a list, page by page.
