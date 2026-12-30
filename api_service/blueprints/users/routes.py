@@ -49,7 +49,7 @@ from api_service.services.watch_history_sync import identity_for_user, selected_
 from api_service.utils.ssrf_guard import validate_url
 from api_service.services.plex.account_resolver import (
     canonical_plex_account_id,
-    list_plex_server_users,
+    get_plex_owner_account_id,
 )
 
 logger = LoggerManager.get_logger("UsersRoute")
@@ -768,7 +768,7 @@ def plex_oauth_start():
     return jsonify({"pin_id": pin_id, "auth_url": auth_url}), 200
 
 
-def _reconcile_plex_account_id(db, plex_account_id: str, plex_username: str) -> str:
+def _reconcile_plex_account_id(db, plex_account_id: str) -> str:
     """Map a plex.tv account id onto the id this Plex server uses.
 
     The server owner is a local account, so their plex.tv id is absent from
@@ -777,16 +777,12 @@ def _reconcile_plex_account_id(db, plex_account_id: str, plex_username: str) -> 
     id is renamed rather than abandoned, so watch-tracker links made before
     this reconciliation keep working without re-linking.
     """
-    resolved = canonical_plex_account_id(
-        list_plex_server_users(), plex_account_id, plex_username
-    )
+    resolved = canonical_plex_account_id(plex_account_id, get_plex_owner_account_id())
     if resolved == str(plex_account_id):
         return resolved
 
-    # The mapping can only be a username match, which is a heuristic. Handing
-    # this caller an id another account already holds would merge two people's
-    # requests and watch history, so the unmapped id — which resolves to
-    # nothing — is the safer of the two wrong answers.
+    # Links saved earlier may already hold the server id. Sharing it would merge
+    # two accounts' requests and watch history, so that is left to an admin.
     current_user_id = _current_user_id()
     for profile in db.get_media_profiles_by_provider("plex"):
         held_by_someone_else = (
@@ -881,7 +877,7 @@ def plex_oauth_poll():
     external_username = user_body.get("username") or user_body.get("email") or "unknown"
 
     db = DatabaseManager()
-    external_user_id = _reconcile_plex_account_id(db, plex_account_id, external_username)
+    external_user_id = _reconcile_plex_account_id(db, plex_account_id)
     db.create_user_media_profile(
         _current_user_id(), "plex", external_user_id, external_username, access_token=auth_token,
         verified=True,

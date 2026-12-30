@@ -242,53 +242,39 @@ class TestPlexSelfLink(_IntegrationsBase):
         self.assertEqual(stored["external_username"], "plex_user")
         self.assertIsNone(stored["access_token"])
 
+    def _link_as(self, account_id, owner_account_id):
+        """Link plex.tv account `account_id`, named like the server's owner."""
+        self.FakeDB.get_media_profiles_by_provider = lambda _self, provider: []
+        self.FakeDB.move_media_user_identity = lambda _self, *args, **kwargs: True
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {"user": {"id": account_id, "username": "owner"}}
+
+        with patch(
+            "api_service.blueprints.integrations.routes.http_requests.post",
+            return_value=mock_response,
+        ), patch(
+            "api_service.blueprints.users.routes.get_plex_owner_account_id",
+            return_value=owner_account_id,
+        ):
+            resp = self.client.post(
+                "/api/integrations/plex/link",
+                json={"username": "owner", "password": "secret"},
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()["external_user_id"], self._profiles[0]["external_user_id"])
+        return self._profiles[0]["external_user_id"]
+
     def test_server_owner_is_stored_under_the_id_the_server_uses(self):
         """The owner is account 1 on their own server, whatever their plex.tv id is."""
-        self.FakeDB.get_media_profiles_by_provider = lambda _self, provider: []
-        self.FakeDB.move_media_user_identity = lambda _self, *args, **kwargs: True
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {"user": {"id": 777, "username": "plex_user"}}
+        self.assertEqual(self._link_as(777, "777"), "1")
 
-        with patch(
-            "api_service.blueprints.integrations.routes.http_requests.post",
-            return_value=mock_response,
-        ), patch(
-            "api_service.blueprints.users.routes.list_plex_server_users",
-            return_value=[{"id": 1, "name": "plex_user"}],
-        ):
-            resp = self.client.post(
-                "/api/integrations/plex/link",
-                json={"username": "plex_user", "password": "secret"},
-            )
+    def test_another_account_with_the_owners_name_keeps_its_plex_tv_id(self):
+        self.assertEqual(self._link_as(888, "777"), "888")
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(self._profiles[0]["external_user_id"], "1")
-        self.assertEqual(resp.get_json()["external_user_id"], "1")
-
-    def test_a_non_owner_name_match_keeps_the_plex_tv_id(self):
-        """Only the owner has a local id; anyone else sharing a name is another account."""
-        self.FakeDB.get_media_profiles_by_provider = lambda _self, provider: []
-        self.FakeDB.move_media_user_identity = lambda _self, *args, **kwargs: True
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {"user": {"id": 777, "username": "kid"}}
-
-        with patch(
-            "api_service.blueprints.integrations.routes.http_requests.post",
-            return_value=mock_response,
-        ), patch(
-            "api_service.blueprints.users.routes.list_plex_server_users",
-            return_value=[{"id": 1, "name": "owner"}, {"id": 555, "name": "Kid"}],
-        ):
-            resp = self.client.post(
-                "/api/integrations/plex/link",
-                json={"username": "kid", "password": "secret"},
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(self._profiles[0]["external_user_id"], "777")
-        self.assertEqual(resp.get_json()["external_user_id"], "777")
+    def test_an_unknown_owner_keeps_the_plex_tv_id(self):
+        self.assertEqual(self._link_as(777, None), "777")
 
 
 if __name__ == "__main__":

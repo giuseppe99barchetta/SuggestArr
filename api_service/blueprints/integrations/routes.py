@@ -181,7 +181,7 @@ def link_my_plex_account():
         return jsonify({"error": "Invalid Plex user response"}), 502
 
     db = DatabaseManager()
-    external_user_id = _reconcile_plex_account_id(db, external_user_id, external_username)
+    external_user_id = _reconcile_plex_account_id(db, external_user_id)
     # Verified: the id comes from plex.tv after the user signed in as it.
     db.create_user_media_profile(
         _current_user_id(), "plex", external_user_id, external_username, access_token=None,

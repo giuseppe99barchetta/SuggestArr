@@ -14,10 +14,7 @@ logging.disable(logging.CRITICAL)
 
 from api_service.blueprints.users.routes import _reconcile_plex_account_id
 
-SERVER_USERS = [
-    {"id": 1, "name": "Wirewraith"},
-    {"id": 3502706, "name": "somepotato"},
-]
+OWNER_ID = "14621895"
 
 
 @pytest.fixture
@@ -35,52 +32,52 @@ def make_db(plex_profiles=()):
     return db
 
 
-@patch("api_service.blueprints.users.routes.list_plex_server_users", return_value=SERVER_USERS)
-def test_the_owners_plex_tv_id_is_mapped_to_the_server_id(_users, app_context):
+@patch("api_service.blueprints.users.routes.get_plex_owner_account_id", return_value=OWNER_ID)
+def test_the_owners_plex_tv_id_is_mapped_to_the_server_id(_owner, app_context):
     db = make_db()
-    assert _reconcile_plex_account_id(db, "14621895", "Wirewraith") == "1"
+    assert _reconcile_plex_account_id(db, "14621895") == "1"
     # The caller's profile moves in the same transaction as the identity.
     db.move_media_user_identity.assert_called_once_with("plex", "14621895", "1", user_id=7)
 
 
-@patch("api_service.blueprints.users.routes.list_plex_server_users", return_value=SERVER_USERS)
-def test_an_id_the_server_already_uses_is_left_alone(_users, app_context):
+@patch("api_service.blueprints.users.routes.get_plex_owner_account_id", return_value=OWNER_ID)
+def test_any_other_account_keeps_its_plex_tv_id(_owner, app_context):
     db = make_db()
-    assert _reconcile_plex_account_id(db, "3502706", "somepotato") == "3502706"
+    assert _reconcile_plex_account_id(db, "3502706") == "3502706"
     db.move_media_user_identity.assert_not_called()
 
 
-@patch("api_service.blueprints.users.routes.list_plex_server_users", return_value=[])
-def test_an_unreachable_server_falls_back_to_the_plex_tv_id(_users, app_context):
+@patch("api_service.blueprints.users.routes.get_plex_owner_account_id", return_value=None)
+def test_an_unknown_owner_falls_back_to_the_plex_tv_id(_owner, app_context):
     db = make_db()
-    assert _reconcile_plex_account_id(db, "14621895", "Wirewraith") == "14621895"
+    assert _reconcile_plex_account_id(db, "14621895") == "14621895"
 
 
-@patch("api_service.blueprints.users.routes.list_plex_server_users", return_value=SERVER_USERS)
-def test_an_id_another_account_already_holds_is_refused(_users, app_context):
-    """The mapping is a display-name guess, and this is where it costs most.
+@patch("api_service.blueprints.users.routes.get_plex_owner_account_id", return_value=OWNER_ID)
+def test_an_id_another_account_already_holds_is_refused(_owner, app_context):
+    """The server id may already be held by a link saved earlier.
 
     Handing this caller an id another SuggestArr account is linked to would
     merge two people's requests and watch history. The unmapped id resolves to
-    nothing, which is the safer of the two wrong answers.
+    nothing, which is the safer outcome.
     """
     db = make_db([{"user_id": 3, "external_user_id": "1", "external_username": "Wirewraith"}])
 
-    assert _reconcile_plex_account_id(db, "14621895", "Wirewraith") == "14621895"
+    assert _reconcile_plex_account_id(db, "14621895") == "14621895"
     db.move_media_user_identity.assert_not_called()
 
 
-@patch("api_service.blueprints.users.routes.list_plex_server_users", return_value=SERVER_USERS)
-def test_a_destination_with_linked_data_keeps_the_plex_tv_id(_users, app_context):
+@patch("api_service.blueprints.users.routes.get_plex_owner_account_id", return_value=OWNER_ID)
+def test_a_destination_with_linked_data_keeps_the_plex_tv_id(_owner, app_context):
     """Existing identities may own links even when no media profile claims them."""
     db = make_db()
     db.move_media_user_identity.return_value = False
 
-    assert _reconcile_plex_account_id(db, "14621895", "Wirewraith") == "14621895"
+    assert _reconcile_plex_account_id(db, "14621895") == "14621895"
 
 
-@patch("api_service.blueprints.users.routes.list_plex_server_users", return_value=SERVER_USERS)
-def test_a_retried_oauth_link_after_a_failed_profile_write_is_repaired(_users, app_context, tmp_path):
+@patch("api_service.blueprints.users.routes.get_plex_owner_account_id", return_value=OWNER_ID)
+def test_a_retried_oauth_link_after_a_failed_profile_write_is_repaired(_owner, app_context, tmp_path):
     """The identity moved, then the profile write failed; linking again must finish the job."""
     import api_service.db.database_manager as dm_mod
     from api_service.db.database_manager import DatabaseManager
@@ -97,11 +94,11 @@ def test_a_retried_oauth_link_after_a_failed_profile_write_is_repaired(_users, a
             db.upsert_simkl_account_link(identity["id"], "s1", "wire_simkl", status="connected")
 
             # First attempt: the move succeeds, the later full profile write fails.
-            assert _reconcile_plex_account_id(db, "14621895", "Wirewraith") == "1"
+            assert _reconcile_plex_account_id(db, "14621895") == "1"
             assert db.get_user_media_profiles(uid)[0]["external_user_id"] == "1"
 
             # Retry: nothing left to move, the server id is still returned.
-            assert _reconcile_plex_account_id(db, "14621895", "Wirewraith") == "1"
+            assert _reconcile_plex_account_id(db, "14621895") == "1"
             moved = db.get_media_user_identity("plex", "1")
             assert moved["id"] == identity["id"]
             assert db.get_simkl_account_link(moved["id"])["connected"]
