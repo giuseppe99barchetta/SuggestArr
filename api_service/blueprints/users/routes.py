@@ -41,7 +41,9 @@ from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
 from api_service.exceptions.database_exceptions import RatingPromptConfigError
 from api_service.services.notification_formats import notification_target_error, telegram_bot_base, telegram_chat_id
-from api_service.db.components.rating_prompt_mixin import TELEGRAM_DESTINATION_HINT, discord_credentials_complete
+from api_service.db.components.rating_prompt_mixin import (
+    SERIES_WHEN, TELEGRAM_DESTINATION_HINT, discord_credentials_complete,
+)
 from api_service.jobs.rating_prompts import send_test_message
 from api_service.services.watch_history_sync import identity_for_user, selected_provider
 from api_service.utils.ssrf_guard import validate_url
@@ -577,6 +579,8 @@ def set_my_rating_prompts():
     user_id = _current_user_id()
     channel = data.get('channel', db.get_rating_prompt_config(user_id)['channel'])
     discord = data.get('discord')
+    if 'series_when' in data and data['series_when'] not in SERIES_WHEN:
+        return jsonify({'error': 'series_when must be library or ended'}), 400
     if enabled and channel == 'telegram':
         blocker = _rating_prompt_blocker(db, user_id, 'telegram', {})
     elif enabled:

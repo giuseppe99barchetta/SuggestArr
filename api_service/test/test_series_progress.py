@@ -1,5 +1,6 @@
 """SeriesProgress: has one account played every available episode of a show?"""
 import asyncio
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -189,13 +190,19 @@ def _fresh_tmdb_cache():
 
 
 def _ended(fake, shows, provider='jellyfin', tmdb_ids=('10',), limit=5, calls=None):
-    """``shows``: tmdb id -> what ``TMDbClient.get_tv_seasons`` returns."""
+    """``shows``: tmdb id -> what ``TMDbClient.get_tv_seasons`` returns. Episodes are numbered from 1
+    in each season unless the show carries its own ``numbers``."""
     async def get_tv_seasons(_self, tmdb_id):
         if calls is not None:
             calls.append(tmdb_id)
         return shows.get(tmdb_id)
 
-    with patch.object(series_progress.TMDbClient, 'get_tv_seasons', get_tv_seasons):
+    async def get_episode_numbers(_self, tmdb_id, seasons):
+        show = shows[tmdb_id]
+        return show.get('numbers') or {n: set(range(1, (show['seasons'][n] or 0) + 1)) for n in seasons}
+
+    with patch.object(series_progress.TMDbClient, 'get_tv_seasons', get_tv_seasons), \
+         patch.object(series_progress.TMDbClient, 'get_episode_numbers', get_episode_numbers):
         return _finished(fake, provider, '1' if provider == 'plex' else 'u1', tmdb_ids, limit, ended_only=True)
 
 
@@ -212,9 +219,14 @@ def _show(status='Ended', **seasons):
     ([_ep(1, True), _ep(2, True), _ep(1, True, season=2)], _show(s1=3), False),  # seasons do not stand in
     ([_ep(1, True), _ep(2, False)], _show(s1=2), False),
     ([_ep(1, True), _ep(2, True), _ep(1, False, season=0)], _show(s1=2), True),
-    ([_ep(26, True, season=2), _ep(27, True, season=2)], _show(s2=2), True),     # absolute numbering
+    # An extra or unnumbered file never stands in for a missing episode.
+    ([_ep(1, True), _ep(3, True)], _show(s1=2), False),
+    ([_ep(1, True), {'Id': 'x', 'ParentIndexNumber': 1, 'UserData': {'Played': True}}], _show(s1=2), False),
+    # TMDB numbers this season on from the previous one: only its own numbers count.
+    ([_ep(26, True, season=2), _ep(27, True, season=2)], {**_show(s2=2), 'numbers': {2: {26, 27}}}, True),
+    ([_ep(26, True, season=2), _ep(28, True, season=2)], {**_show(s2=2), 'numbers': {2: {26, 27}}}, False),
     ([_ep(1, True, IndexNumberEnd=2)], _show(s1=2), True),                       # one file, two episodes
-    ([_ep(1, True)], _show(s1=None), False),                                     # length unknown
+    ([_ep(1, True)], {**_show(s1=1), 'numbers': {1: set()}}, False),              # TMDB lists no episode
     ([_ep(1, True)], _show(), False),
 ])
 def test_ended_only_needs_an_ended_show_and_all_of_its_episodes(episodes, show, expected):
@@ -253,3 +265,44 @@ def test_a_tmdb_client_that_raises_is_remembered_as_unreadable():
 def test_the_library_rule_never_asks_tmdb():
     with patch.object(series_progress.TMDbClient, 'get_tv_seasons', AsyncMock(side_effect=AssertionError)):
         assert _finished(_jellyfin({'s1': ('10', [_ep(1, True)])})) == {'10': True}
+
+
+def test_a_tmdb_lookup_that_hangs_is_given_up_remembered_and_the_next_show_is_reached():
+    calls = []
+
+    async def get_tv_seasons(_self, tmdb_id):
+        calls.append(tmdb_id)
+        if tmdb_id == '1':
+            await asyncio.sleep(60)
+        return _show(s1=1)
+
+    library = _jellyfin({sid: (sid, [_ep(1, True)]) for sid in ('1', '2')})
+    with patch.object(series_progress.TMDbClient, 'get_tv_seasons', get_tv_seasons), \
+         patch.object(series_progress.TMDbClient, 'get_episode_numbers', AsyncMock(return_value={1: {1}})), \
+         patch.object(series_progress, 'TMDB_TIMEOUT', 0.05), patch.object(series_progress, 'TIME_BUDGET', 2):
+        for _ in range(2):
+            assert _finished(library, tmdb_ids=['1', '2'], ended_only=True) == {'2': True}
+    assert calls == ['1', '2']
+
+
+def test_tmdb_episode_numbers_are_read_twenty_seasons_at_a_time():
+    urls = []
+
+    class Response:
+        status = 200
+
+        async def json(self):
+            asked = urls[-1].split('append_to_response=')[1].split(',')
+            return {key: {'episodes': [{'episode_number': 1}, {'episode_number': 2}]} for key in asked
+                    if key != 'season/23'}
+
+    @asynccontextmanager
+    async def get(_self, url):
+        urls.append(url)
+        yield Response()
+
+    client = series_progress.TMDbClient('k', 10, 0, 0, True, 0, [], [], None, [])
+    with patch.object(series_progress.TMDbClient, '_tmdb_get', get):
+        numbers = asyncio.run(client.get_episode_numbers('10', range(1, 23)))
+        assert numbers == {n: {1, 2} for n in range(1, 23)} and len(urls) == 2
+        assert asyncio.run(client.get_episode_numbers('10', [23])) is None  # a season left out

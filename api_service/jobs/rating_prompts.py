@@ -23,7 +23,7 @@ from api_service.services.http.guarded_session import send_bytes
 from api_service.services.notification_formats import (
     render_rating_prompt, telegram_bot_base, telegram_chat_id,
 )
-from api_service.services.series_progress import SeriesProgress
+from api_service.services.series_progress import SeriesProgress, tmdb_read_at
 from api_service.services.watch_history_sync import (
     SUPPORTED_PROVIDERS, identity_for_user, selected_provider, sync_identity_history,
 )
@@ -236,7 +236,9 @@ def _without_unfinished_shows(provider, identity, candidates, series_when):
             logger.warning('Show progress not readable, shows are not asked this time: %s', type(exc).__name__)
     for title in check:
         if finished.get(title['tmdb_id']) is False:
-            _unfinished[(identity['id'], title['tmdb_id'], series_when)] = (title['watched_at'], now)
+            # Under 'ended' the answer is only as fresh as TMDB's: look again when that expires.
+            read_at = tmdb_read_at(title['tmdb_id']) if series_when == 'ended' else None
+            _unfinished[(identity['id'], title['tmdb_id'], series_when)] = (title['watched_at'], read_at or now)
     return [title for title in candidates if title['media_type'] != 'tv' or finished.get(title['tmdb_id'])]
 
 
@@ -264,8 +266,6 @@ def _prompt_user(db, user_id, provider):
         if state is False:
             continue
         config, dest = state
-        if title['media_type'] == 'tv' and config['series_when'] != series_when:
-            continue  # the show was selected under the other rule
         if dest['channel'] == 'discord' and (dest['token'], dest['user_id']) not in dm_channels:
             # The one slow network step before the claim; the state is re-read right after it.
             try:
@@ -279,11 +279,10 @@ def _prompt_user(db, user_id, provider):
             if state is False:
                 continue
             config, dest = state
-            if title['media_type'] == 'tv' and config['series_when'] != series_when:
-                continue
             if dest['channel'] != 'discord' or (dest['token'], dest['user_id']) not in dm_channels:
                 return  # the destination changed while the DM was being opened
-        prompt = db.claim_rating_prompt(user_id, identity['id'], title, config['generation'])
+        prompt = db.claim_rating_prompt(user_id, identity['id'], title, config['generation'],
+                                        series_when if title['media_type'] == 'tv' else None)
         if prompt is False:
             return  # the delivery destination changed since it was read
         if not prompt:

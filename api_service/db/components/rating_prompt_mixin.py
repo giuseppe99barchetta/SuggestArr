@@ -301,19 +301,31 @@ class RatingPromptMixin:
                     for row in cursor.fetchall()]
 
     def claim_rating_prompt(self, user_id: int, identity_id: int, title: Dict[str, Any],
-                            generation: Optional[int] = None):
+                            generation: Optional[int] = None, series_when: Optional[str] = None):
         """Insert a ``pending`` prompt in one statement.
 
         :param generation: The delivery generation the caller read; the row is inserted only while it is still
             current (``None`` skips the check and uses whatever is current).
-        :return: ``{id, nonce}`` when claimed, ``None`` when this title was already claimed for the user, ``False``
-            when the delivery destination changed since ``generation`` was read.
+        :param series_when: For a show, the rule it was selected under; the row is inserted only while the
+            saved settings still say so.
+        :return: ``{id, nonce}`` when claimed, ``None`` when this title was already claimed for the user or the
+            rule for shows is another one now, ``False`` when the delivery destination changed since
+            ``generation`` was read (or the settings were saved while the rule was being checked).
         """
         ph = self._ph()
         nonce = secrets.token_hex(8)
         key = (user_id, identity_id, str(title['tmdb_id']), title['media_type'])
         where = f"user_id={ph} AND media_user_identity_id={ph} AND tmdb_id={ph} AND media_type={ph}"
         guard, guard_params = (f" AND rating_prompt_generation={ph}", (generation,)) if generation is not None else ('', ())
+        if series_when is not None:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(f"SELECT rating_prompt_config FROM auth_users WHERE id={ph}", (user_id,))
+                row = cursor.fetchone()
+            if not row or normalize_rating_prompt_config(_loads(row[0]))['series_when'] != series_when:
+                return None
+            # The insert only happens if the settings are still exactly the ones just checked.
+            guard, guard_params = f"{guard} AND rating_prompt_config={ph}", (*guard_params, row[0])
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()

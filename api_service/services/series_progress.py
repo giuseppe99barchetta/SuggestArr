@@ -6,7 +6,6 @@ With ``ended_only`` the show must also be over on TMDB, and the server must hold
 """
 import asyncio
 import time
-from collections import Counter
 from urllib.parse import quote
 
 from api_service.services.plex.plex_client import normalize_guid_provider_id
@@ -18,7 +17,14 @@ TIME_BUDGET = 40  # seconds for one user's shows
 PAGE_SIZE = 500
 TMDB_CACHE_SECONDS = 6 * 3600  # failures too, so an unreadable show is not asked for on every run
 ENDED_STATUSES = ('Ended', 'Canceled')
-_tmdb_shows = {}  # tmdb id -> (status and season lengths, or None; read at); shared by all users
+TMDB_TIMEOUT = 10  # seconds for everything about one show, so a slow one cannot use up the run
+_tmdb_shows = {}  # tmdb id -> (status and expected episodes, or None; read at); shared by all users
+
+
+def tmdb_read_at(tmdb_id):
+    """``time.monotonic()`` of the cached TMDB answer about a show, or None."""
+    cached = _tmdb_shows.get(tmdb_id)
+    return cached[1] if cached else None
 
 
 class SeriesProgress(RecapWatchSync):
@@ -33,7 +39,7 @@ class SeriesProgress(RecapWatchSync):
         :param tmdb_ids: TMDB ids (strings) of the shows.
         :param limit: Stop after this many finished shows.
         :param ended_only: Finished also needs the show to be ended or canceled on TMDB and every
-            episode TMDB counts, season by season, to be among the played ones.
+            episode TMDB lists, by season and episode number, to be among the played ones.
         :return: ``{tmdb_id: bool}``; a show that was not checked or could not be read is absent.
             Always empty for a Plex account other than the owner, whose state cannot be read.
         :raises Exception: when the server's show list cannot be read.
@@ -67,11 +73,7 @@ class SeriesProgress(RecapWatchSync):
                                                    read(url, headers, account_id, keys))
                         done = bool(episodes) and all(episodes.values())
                         if done and ended_only:
-                            # Counted, not matched by number: some shows number episodes across seasons.
-                            have = Counter(season for season, _ in covered)
-                            seasons = show['seasons']
-                            done = bool(seasons) and all(
-                                count is not None and have[season] >= count for season, count in seasons.items())
+                            done = bool(show['expected']) and show['expected'] <= covered
                         result[tmdb_id] = done
                     except Exception as exc:
                         self.logger.warning('Could not read the progress of a show from %s: %s',
@@ -89,12 +91,26 @@ class SeriesProgress(RecapWatchSync):
         return result
 
     async def _tmdb_show(self, tmdb, tmdb_id):
-        """TMDB status and season lengths of a show, or None when TMDB cannot tell; both are cached."""
+        """``{status, expected: {(season, number)}}`` of a show, or None when TMDB cannot tell; both are cached.
+
+        ``expected`` is only read for a show that is over, and is empty when TMDB's lists cannot vouch for it.
+        """
         cached = _tmdb_shows.get(tmdb_id)
         if cached and time.monotonic() - cached[1] < TMDB_CACHE_SECONDS:
             return cached[0]
         try:
-            show = await tmdb.get_tv_seasons(tmdb_id)
+            async with asyncio.timeout(TMDB_TIMEOUT):
+                show = await tmdb.get_tv_seasons(tmdb_id)
+                if show:
+                    expected = set()
+                    if show['status'] in ENDED_STATUSES:
+                        seasons = show['seasons']
+                        numbers = await tmdb.get_episode_numbers(tmdb_id, seasons)
+                        if numbers is None:
+                            show = None
+                        elif all(numbers[n] or seasons[n] == 0 for n in seasons):
+                            expected = {(n, number) for n in seasons for number in numbers[n]}
+                    show = show and {'status': show['status'], 'expected': expected}
         except Exception as exc:
             self.logger.warning('Could not read a show from TMDb: %s', type(exc).__name__)
             show = None
@@ -196,4 +212,4 @@ class SeriesProgress(RecapWatchSync):
                     continue
                 key = (season, str(item['ratingKey']) if number is None else number)
                 episodes[key] = episodes.get(key, False) or bool(item.get('viewCount'))
-        return episodes, episodes.keys()
+        return episodes, set(episodes)

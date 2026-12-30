@@ -1,5 +1,6 @@
 """Tests for one-tap rating prompts: eligibility, delivery policy, answer security and settings."""
 import json
+import time
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -243,6 +244,37 @@ def test_a_show_selected_under_the_old_setting_is_not_sent_after_a_change(db, tg
     assert _asked(tg) == ['What did you think of Title 1 (2020)?']
 
 
+def test_a_setting_saved_between_the_last_check_and_the_claim_stops_the_show(db, tg):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    _play(db, me, 1, 13)
+    claim = db.claim_rating_prompt
+
+    def saved_just_before(*args, **kwargs):
+        if args[2]['media_type'] == 'tv':
+            db.set_rating_prompt_config(2, True, 12, series_when='ended')
+        return claim(*args, **kwargs)
+
+    with patch.object(db, 'claim_rating_prompt', saved_just_before):
+        _run_prompts()
+    assert _asked(tg) == ['What did you think of Title 1 (2020)?']
+    assert db.users_with_open_prompts() == [2] and len(db.eligible_rating_prompt_titles(
+        2, me['id'], _ago(100), _ago(12))) == 1                     # the show is not claimed
+
+
+def test_an_ongoing_show_is_rechecked_when_its_tmdb_answer_expires(db, tg):
+    me = _setup(db, tg)
+    db.set_rating_prompt_config(2, True, 12, series_when='ended')
+    _play(db, me, 6, 30, media_type='tv')
+    ttl = job.SERIES_RECHECK_SECONDS
+    # TMDB was read (for someone else) almost a whole period ago: the next look is due with its expiry.
+    with patch.object(job, 'tmdb_read_at', return_value=time.monotonic() - ttl + 1):
+        _run_prompts(finished=_progress({'6': False}))
+    with patch.object(job.time, 'monotonic', return_value=time.monotonic() + 2):
+        _run_prompts(finished=_progress({'6': True}))
+    assert len(_asked(tg)) == 1
+
+
 def test_the_series_setting_is_validated_and_kept_when_omitted(db, tg):
     _setup(db, tg)
     client, db_patch = _client(db)
@@ -252,7 +284,7 @@ def test_the_series_setting_is_validated_and_kept_when_omitted(db, tg):
         assert client.get(url).get_json()['series_when'] == 'library'
         assert client.put(url, json={**body, 'series_when': 'ended'}).get_json()['series_when'] == 'ended'
         assert client.put(url, json=body).get_json()['series_when'] == 'ended'
-        for bad in ('always', '', 1, [], {}):
+        for bad in (None, 'always', '', 1, [], {}):
             assert client.put(url, json={**body, 'series_when': bad}).status_code == 400
         assert client.get(url).get_json()['series_when'] == 'ended'
 
