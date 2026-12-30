@@ -1,4 +1,5 @@
 import os
+import re
 from flask import Blueprint, request, jsonify
 import requests
 from api_service.auth.middleware import require_role
@@ -429,6 +430,8 @@ def get_docker_digest(tag):
     """
     Docker Hub API proxy per digest (per nightly/stable checks).
     """
+    if not re.fullmatch(r'\w[\w.-]{0,127}', tag):
+        return jsonify({'status': 'error', 'message': 'Invalid tag'}), 400
     try:
         import requests
         
