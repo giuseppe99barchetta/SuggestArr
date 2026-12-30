@@ -9,6 +9,7 @@ from api_service.auth import middleware
 from api_service.auth.limiter import limiter
 from api_service.blueprints.ai_search import routes as ai_routes
 from api_service.blueprints.auth import routes as auth_routes
+from api_service.blueprints.automation import routes as automation_routes
 from api_service.blueprints.integrations import routes as integration_routes
 from api_service.blueprints.jobs import routes as job_routes
 from api_service.db import database_manager as dm_mod
@@ -39,26 +40,49 @@ def db(tmp_path):
     DatabaseManager._instance = None
 
 
+def _blacklisted_suggestion(db, tmdb_id, blacklisted_by):
+    """A suggestion of user 2 that ``blacklisted_by`` (None: unknown) blacklisted; returns its id."""
+    db.enqueue_request(tmdb_id, "movie", None, {}, status="awaiting_approval", owner_id=2)
+    with db.get_connection() as conn:
+        row_id = conn.execute("SELECT id FROM pending_requests WHERE tmdb_id=?", (tmdb_id,)).fetchone()[0]
+    db.decide_suggestions([row_id], None, blacklisted_by, False, True)
+    return row_id
+
+
 def _status(db, tmdb_id):
     with db.get_connection() as conn:
         return conn.execute("SELECT status FROM pending_requests WHERE tmdb_id=?", (tmdb_id,)).fetchone()[0]
 
 
 def test_only_admins_lift_a_blacklist_set_by_someone_else(db):
-    for tmdb_id, blacklisted_by in (("10", 1), ("20", 2)):
-        db.enqueue_request(tmdb_id, "movie", None, {}, status="awaiting_approval", owner_id=2)
-        with db.get_connection() as conn:
-            row_id = conn.execute("SELECT id FROM pending_requests WHERE tmdb_id=?", (tmdb_id,)).fetchone()[0]
-        db.decide_suggestions([row_id], None, blacklisted_by, False, True)
-    with db.get_connection() as conn:
-        ids = [row[0] for row in conn.execute("SELECT id FROM pending_requests")]
+    # "30" has no recorded author, so it counts as someone else's.
+    ids = [_blacklisted_suggestion(db, tmdb_id, author) for tmdb_id, author in (("10", 1), ("20", 2), ("30", None))]
 
     assert db.request_rejected(ids, 2, True, user_id=2) == 1
-    assert (_status(db, "10"), _status(db, "20")) == ("rejected", "queued")
-    assert db.is_suggestion_blacklisted("10", "movie") and not db.is_suggestion_blacklisted("20", "movie")
+    assert [_status(db, tmdb_id) for tmdb_id in ("10", "20", "30")] == ["rejected", "queued", "rejected"]
+    assert db.is_suggestion_blacklisted("10", "movie") and db.is_suggestion_blacklisted("30", "movie")
+    assert not db.is_suggestion_blacklisted("20", "movie")
 
-    assert db.request_rejected(ids, None, True) == 1
-    assert not db.is_suggestion_blacklisted("10", "movie")
+    assert db.request_rejected(ids, None, True) == 2
+    assert not db.is_suggestion_blacklisted("10", "movie") and not db.is_suggestion_blacklisted("30", "movie")
+
+
+@pytest.mark.parametrize("user, lifted", [(NO_PAGES, False), (ADMIN, True)])
+@pytest.mark.parametrize("module, blueprint, prefix, path, extra", [
+    (automation_routes, automation_routes.automation_bp, "/api/automation",
+     "/api/automation/requests/workflow/request-again", {}),
+    (v1, v1.public_api_v1_bp, "/api/v1", "/api/v1/suggestions/actions", {"action": "request_again"}),
+])
+def test_request_again_routes_apply_the_blacklist_rule(db, monkeypatch, module, blueprint, prefix, path, extra,
+                                                       user, lifted):
+    monkeypatch.setattr(limiter, "enabled", False)
+    row_id = _blacklisted_suggestion(db, "10", 1)
+    client = _app(blueprint, prefix, user).test_client()
+    with patch.object(module, "DatabaseManager", return_value=db):
+        response = client.post(path, json={"ids": [row_id], "remove_blacklist": True, **extra})
+    assert response.status_code == 200, response.get_json()
+    assert _status(db, "10") == ("queued" if lifted else "rejected")
+    assert db.is_suggestion_blacklisted("10", "movie") is not lifted
 
 
 @pytest.mark.parametrize("mode", ["disabled", "local_bypass", "trusted_header"])
@@ -137,7 +161,8 @@ def test_clearing_the_shared_seen_history_needs_the_ai_search_page():
     database.assert_not_called()
 
 
-def test_account_link_attempts_are_limited_like_sign_ins():
+def test_account_link_attempts_are_limited_like_sign_ins(monkeypatch):
+    monkeypatch.setattr(limiter, "enabled", True)  # other tests leave the shared limiter off
     app = _app(integration_routes.integrations_bp, "/api/integrations", NO_PAGES)
     limiter.init_app(app)
     limiter.reset()
