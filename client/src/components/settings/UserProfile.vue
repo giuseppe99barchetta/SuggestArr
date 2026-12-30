@@ -197,17 +197,17 @@
               <span v-if="currentLink" class="truncate text-xs text-ink-3"><i aria-hidden="true" class="fas fa-check-circle mr-1 text-good"></i>Linked as {{ currentLink.external_username }}</span>
               <span v-else class="text-xs text-ink-4">Not linked</span>
             </span>
-            <button v-if="currentLink" type="button" class="ui-btn h-9 px-3 text-[0.8125rem]" :disabled="isUnlinking" @click="unlinkAccount">
+            <button v-if="currentLink" type="button" class="ui-btn h-9 px-3 text-[0.8125rem]" :disabled="isUnlinking || isLinking" @click="unlinkAccount">
               <i aria-hidden="true" :class="isUnlinking ? 'fas fa-spinner fa-spin' : 'fas fa-unlink'"></i>Unlink
             </button>
           </div>
 
-          <template v-if="!currentLink">
+          <template v-if="isPlexService || !currentLink">
             <div v-if="isPlexService" class="flex flex-col gap-3">
-              <p class="m-0 text-[0.8125rem] text-ink-3">Sign in with Plex in a new window to link your account.</p>
+              <p v-if="!currentLink" class="m-0 text-[0.8125rem] text-ink-3">Sign in with Plex in a new window to link your account.</p>
               <p v-if="linkError" role="alert" class="ui-alert-bad">{{ linkError }}</p>
-              <button type="button" class="ui-btn-primary self-start" :disabled="isLinking" @click="linkPlexWithOAuth">
-                <i aria-hidden="true" :class="isLinking ? 'fas fa-spinner fa-spin' : 'fas fa-link'"></i>{{ isLinking ? 'Waiting for Plex…' : 'Link Plex account' }}
+              <button type="button" class="self-start" :class="currentLink ? 'ui-btn' : 'ui-btn-primary'" :disabled="isLinking || isUnlinking" @click="linkPlexWithOAuth">
+                <i aria-hidden="true" :class="isLinking ? 'fas fa-spinner fa-spin' : 'fas fa-link'"></i>{{ isLinking ? 'Waiting for Plex…' : currentLink ? 'Reconnect Plex account' : 'Link Plex account' }}
               </button>
             </div>
 
@@ -780,6 +780,7 @@ export default {
     },
 
     async unlinkAccount() {
+      this.linkError = null;
       this.isUnlinking = true;
       try {
         await unlinkProvider(this.selectedService);

@@ -41,12 +41,14 @@ def get_plex_owner_account_id() -> Optional[str]:
     """Return the plex.tv account id of the configured server's owner.
 
     plex.tv lists the servers a token can reach and says who owns each one, so
-    this also works when PLEX_TOKEN belongs to a shared user: ``ownerId`` is
-    null only for servers owned by the token's own account.
+    this also works for a shared user's PLEX_TOKEN as long as plex.tv accepts
+    it. plex.tv may reject a token issued only for the shared server, and the
+    owner is then unknown.
 
     :return: The owner's plex.tv id, or None when it cannot be established.
-        Callers then leave ids untouched, so an unreachable server or plex.tv
-        never fails a link or a boot.
+        Boot then leaves ids untouched, and linking stores the plex.tv id
+        unless the caller already holds the owner's server id, in which case
+        the link routes answer 503 and keep the existing link.
     """
     env = load_env_vars()
     api_url = env.get("PLEX_API_URL")

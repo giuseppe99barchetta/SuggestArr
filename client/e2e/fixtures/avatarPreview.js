@@ -4,7 +4,7 @@ import UserAvatar from '@/components/ui/UserAvatar.vue';
 import UserProfile from '@/components/settings/UserProfile.vue';
 import '@/assets/main.css';
 
-export function mountAvatarPreview({ subpath = false } = {}) {
+export function mountAvatarPreview({ subpath = false, service = 'jellyfin' } = {}) {
   axios.defaults.baseURL = subpath ? '/suggestarr' : '';
   axios.defaults.headers.common.Authorization = 'Bearer test-only';
   const user = ref({ id: 3, username: 'Cinema fan', role: 'user' });
@@ -13,7 +13,7 @@ export function mountAvatarPreview({ subpath = false } = {}) {
       h(UserAvatar, { user: user.value, class: 'h-8 w-8 text-[32px]' }),
       h('button', { onClick: () => { user.value = { id: 4, username: 'TV fan', role: 'user' }; } }, 'Switch account'),
     ]),
-    h(UserProfile, { currentUser: user.value, config: { SELECTED_SERVICE: 'jellyfin' } }),
+    h(UserProfile, { currentUser: user.value, config: { SELECTED_SERVICE: service } }),
   ]) });
   app.config.globalProperties.$toast = { error() {}, success() {} };
   app.mount('#preview');

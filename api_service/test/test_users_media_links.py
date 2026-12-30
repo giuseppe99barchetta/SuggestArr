@@ -531,6 +531,12 @@ class TestPlexOAuthPoll(_MediaLinkBase):
         self.assertEqual(resp.status_code, 503)
         self.assertIn('try again', resp.get_json()['error'])
         self.assertEqual(self._profiles, [existing])
+        # The same sign-in can be retried once the owner is known again.
+        self.FakeDB.move_media_user_identity = lambda _self, *args, **kwargs: True
+        with patch('api_service.blueprints.users.routes.get_plex_owner_account_id', return_value='5'):
+            retry, _ = self._poll_with_token(99)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(self._profiles[-1]['external_user_id'], '1')
 
     def test_an_unverifiable_owner_does_not_block_other_users(self):
         self._profiles.append({'user_id': 2, 'provider': 'plex', 'external_user_id': '1'})
