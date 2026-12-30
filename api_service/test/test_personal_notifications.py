@@ -174,3 +174,12 @@ def test_suggestion_events_carry_the_ai_rationale_only_when_there_is_one(db, pay
     events = [call.args for call in enqueue.call_args_list]
     assert [event for event, _ in events] == ["suggestion.created", "suggestion.awaiting_approval"]
     assert all(data.get("rationale") == expected and ("rationale" in data) == bool(expected) for _, data in events)
+
+
+def test_private_destinations_follow_the_current_role(db):
+    db.set_personal_notification(1, {"format": "ntfy", "url": "http://10.0.0.5/x", "allow_private": True})
+    assert db.get_personal_notification(1)["allow_private"] is True
+    with db.get_connection() as conn:
+        conn.execute("UPDATE auth_users SET role='user' WHERE id=1")
+        conn.commit()
+    assert db.get_personal_notification(1)["allow_private"] is False
