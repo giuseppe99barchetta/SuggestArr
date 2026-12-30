@@ -433,7 +433,8 @@ def suggestion_actions():
     elif action == 'retry':
         changed = db.retry_suggestions(ids, owner_id, unassigned)
     else:
-        changed = db.request_rejected(ids, owner_id, remove_blacklist, unassigned)
+        user_id = None if g.current_user.get('role') == 'admin' else int(g.current_user['id'])
+        changed = db.request_rejected(ids, owner_id, remove_blacklist, unassigned, user_id)
     return jsonify({'data': {'action': action, 'updated': changed}}), 200
 
 

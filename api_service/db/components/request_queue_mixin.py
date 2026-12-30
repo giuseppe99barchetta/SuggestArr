@@ -805,7 +805,17 @@ class RequestQueueMixin:
             conn.commit()
             return cursor.rowcount
 
-    def request_rejected(self, ids, owner_id, remove_blacklist=False, include_unassigned=False):
+    def request_rejected(self, ids, owner_id, remove_blacklist=False, include_unassigned=False, user_id=None):
+        """Queue rejected suggestions again, optionally lifting their blacklist entry.
+
+        :param ids: Suggestion ids.
+        :param owner_id: Restricts to this owner, or None for no restriction.
+        :param remove_blacklist: Delete the blacklist entry of each queued title.
+        :param include_unassigned: With ``owner_id``, also rows without an owner.
+        :param user_id: Account id of a non-admin caller, who may only act on titles
+            blacklisted by themselves; None for an admin.
+        :return: Number of suggestions queued.
+        """
         if not ids:
             return 0
         ph = '%s' if self.db_type in ('mysql', 'mariadb', 'postgres') else '?'
@@ -816,8 +826,15 @@ class RequestQueueMixin:
             cursor = conn.cursor()
             cursor.execute(f"SELECT tmdb_id,media_type FROM pending_requests WHERE id IN ({marks})", tuple(ids))
             self._lock_titles(cursor, cursor.fetchall())
+            blacklist_clause, blacklist_params = '', []
+            if user_id is not None:
+                blacklist_clause = (f" AND NOT EXISTS (SELECT 1 FROM suggestion_blacklist b WHERE "
+                                    f"b.tmdb_id=pending_requests.tmdb_id AND b.media_type=pending_requests.media_type "
+                                    f"AND (b.created_by IS NULL OR b.created_by<>{ph}))")
+                blacklist_params = [user_id]
             cursor.execute(f"SELECT id,tmdb_id,media_type FROM pending_requests WHERE status='rejected' "
-                           f"AND id IN ({marks}){owner_clause}{self._for_update()}", tuple(params))
+                           f"AND id IN ({marks}){owner_clause}{blacklist_clause}{self._for_update()}",
+                           (*params, *blacklist_params))
             # At most one delivery per title: a title already queued, sent or failed stays rejected here.
             eligible = self._first_undelivered_per_title(cursor, cursor.fetchall())
             if not eligible:
