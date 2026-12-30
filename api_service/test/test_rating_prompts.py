@@ -59,6 +59,7 @@ def tg():
     fake = FakeTelegram()
     job._offsets.clear()
     job._warned.clear()
+    job._unfinished.clear()
     yield fake
     fake.server.shutdown()
 
@@ -111,8 +112,13 @@ def _rating(db, identity, tmdb_id, media_type='movie'):
     return db.get_watched_media_item(identity['id'], str(tmdb_id), media_type)['rating']
 
 
-def _run_prompts(synced=([], False, 0)):
-    with patch.object(job, 'sync_identity_history', return_value=synced) as sync:
+def _run_prompts(synced=([], False, 0), finished=None):
+    """``finished``: the SeriesProgress mock; by default every show is finished."""
+    async def all_finished(_self, _provider, _account, _env, tmdb_ids, _limit):
+        return dict.fromkeys(tmdb_ids, True)
+
+    with patch.object(job, 'sync_identity_history', return_value=synced) as sync, \
+         patch.object(job.SeriesProgress, 'finished', finished or all_finished):
         job.run_rating_prompts()
     return sync
 
@@ -149,6 +155,58 @@ def test_delay_is_measured_from_the_latest_play_of_a_show(db, tg):
     _play(db, me, 6, 2, media_type='tv')          # a later episode moves the play date forward
     _run_prompts()
     assert tg.of('sendMessage') == []
+
+
+def _progress(state):
+    """A SeriesProgress mock answering from ``state`` (tmdb id -> bool; absent = unreadable)."""
+    return AsyncMock(side_effect=lambda _p, _a, _e, ids, _l: {i: state[i] for i in ids if i in state})
+
+
+def _asked(tg):
+    return [body['text'] for body in tg.of('sendMessage')]
+
+
+def test_a_show_is_asked_only_once_it_is_finished(db, tg):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    half = _progress({'6': False})
+    _run_prompts(finished=half)
+    _run_prompts(finished=half)
+    assert _asked(tg) == [] and db.users_with_open_prompts() == []  # nothing claimed
+    assert half.await_count == 1                                    # not re-read every 15 minutes
+    _play(db, me, 6, 13, media_type='tv')                           # the last episode
+    _run_prompts(finished=_progress({'6': True}))
+    assert _asked(tg) == ['What did you think of Title 6 (2020)?']
+
+
+def test_an_unfinished_show_is_checked_again_after_a_while(db, tg):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    _run_prompts(finished=_progress({'6': False}))
+    with patch.object(job, 'SERIES_RECHECK_SECONDS', 0):          # e.g. the unwatched rest was deleted
+        _run_prompts(finished=_progress({'6': True}))
+    assert len(_asked(tg)) == 1
+
+
+def test_half_watched_shows_do_not_block_the_queue(db, tg):
+    me = _setup(db, tg)
+    for n in range(1, 8):
+        _play(db, me, n, 40 - n, media_type='tv')                   # older than the movie
+    _play(db, me, 100, 13)
+    _play(db, me, 101, 13, media_type='tv')
+    _run_prompts(finished=_progress({**{str(n): False for n in range(1, 8)}, '101': True}))
+    assert sorted(_asked(tg)) == ['What did you think of Title 100 (2020)?', 'What did you think of Title 101 (2020)?']
+
+
+@pytest.mark.parametrize('finished', [_progress({}), AsyncMock(side_effect=RuntimeError('down'))])
+def test_an_unreadable_show_is_not_asked_and_is_retried_while_movies_go_out(db, tg, finished):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    _play(db, me, 1, 13)
+    _run_prompts(finished=finished)
+    assert _asked(tg) == ['What did you think of Title 1 (2020)?']
+    _run_prompts(finished=_progress({'6': True}))
+    assert _asked(tg)[1:] == ['What did you think of Title 6 (2020)?']
 
 
 def test_prompts_per_run_are_capped(db, tg):

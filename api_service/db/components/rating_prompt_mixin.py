@@ -265,13 +265,14 @@ class RatingPromptMixin:
     # ── candidates and prompt rows ─────────────────────────────────────────
 
     def eligible_rating_prompt_titles(self, user_id: int, identity_id: int, enabled_at: datetime,
-                                      cutoff: datetime, limit: int,
+                                      cutoff: datetime, limit: Optional[int] = None,
                                       only: Optional[tuple] = None) -> List[Dict[str, Any]]:
         """Played, unrated, not-excluded titles last played in ``[enabled_at, cutoff]`` and never asked about.
 
         :param cutoff: Naive UTC; latest play time that already counts as "long enough ago".
         :param only: ``(tmdb_id, media_type)`` to check just that title right before sending.
-        :return: Oldest play first, at most ``limit`` of ``{tmdb_id, media_type, title, year}``.
+        :return: Oldest play first, at most ``limit`` (None: all) of
+            ``{tmdb_id, media_type, title, year, watched_at}``.
         """
         ph = self._ph()
         extra, extra_params = '', ()
@@ -280,15 +281,16 @@ class RatingPromptMixin:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                f"SELECT w.tmdb_id, w.media_type, w.title, w.year FROM watched_media w "
+                f"SELECT w.tmdb_id, w.media_type, w.title, w.year, w.watched_at FROM watched_media w "
                 f"WHERE w.media_user_identity_id={ph} AND w.rating IS NULL AND w.excluded=0 "
                 f"AND w.watched_at IS NOT NULL AND w.watched_at>={ph} AND w.watched_at<={ph} "
                 f"AND NOT EXISTS (SELECT 1 FROM rating_prompts p WHERE p.user_id={ph} "
                 f"AND p.media_user_identity_id=w.media_user_identity_id AND p.tmdb_id=w.tmdb_id "
-                f"AND p.media_type=w.media_type){extra} ORDER BY w.watched_at ASC LIMIT {ph}",
-                (identity_id, enabled_at, cutoff, user_id, *extra_params, limit),
+                f"AND p.media_type=w.media_type){extra} ORDER BY w.watched_at ASC"
+                + (f" LIMIT {ph}" if limit is not None else ''),
+                (identity_id, enabled_at, cutoff, user_id, *extra_params, *(() if limit is None else (limit,))),
             )
-            return [{'tmdb_id': str(row[0]), 'media_type': row[1], 'title': row[2], 'year': row[3]}
+            return [{'tmdb_id': str(row[0]), 'media_type': row[1], 'title': row[2], 'year': row[3], 'watched_at': row[4]}
                     for row in cursor.fetchall()]
 
     def claim_rating_prompt(self, user_id: int, identity_id: int, title: Dict[str, Any],

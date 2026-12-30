@@ -57,13 +57,15 @@ class YearWatchActivity(BaseHTTPClient):
             headers['Authorization'] = f'MediaBrowser Token="{token}"'
         return headers
 
-    async def _scan(self, plex, ids, url, headers, start, end, server=False, max_pages=MAX_PAGES):
+    async def _scan(self, plex, ids, url, headers, start, end, server=False, max_pages=MAX_PAGES,
+                    item_id=None):
         """Read played movies and episodes between ``start`` (inclusive) and ``end`` (exclusive).
 
         :param plex: ``True`` for Plex history, ``False`` for the Jellyfin last-played snapshot.
         :param ids: Account IDs to read; ignored when ``server`` is set.
         :param server: Read every account on the server.
         :param max_pages: Pages of ``PAGE_SIZE`` plays read per account before the scan counts as truncated.
+        :param item_id: Plex only: read the plays of one movie or show (``metadataItemID``).
         :return: Tuple ``(entries, truncated)``. Each entry has ``account``, ``kind``, ``id``,
             ``series_id``, ``date``, ``tmdb`` (when the provider reports it inline) and, for
             episodes, ``season`` and ``episode`` numbers (None when the server omits them).
@@ -81,6 +83,8 @@ class YearWatchActivity(BaseHTTPClient):
                               'X-Plex-Container-Size': PAGE_SIZE}
                     if user_id is not None:
                         params['accountID'] = user_id
+                    if item_id is not None:
+                        params['metadataItemID'] = item_id
                     payload = await self._json(f'{url}/status/sessions/history/all', headers, params)
                     container = payload.get('MediaContainer', {})
                     items = container.get('Metadata', [])
@@ -115,11 +119,11 @@ class YearWatchActivity(BaseHTTPClient):
                     if not start <= date < end:
                         continue
                     kind = item.get('type' if plex else 'Type', '').lower()
-                    item_id = item.get('ratingKey' if plex else 'Id')
-                    if not item_id or kind not in ('movie', 'episode'):
+                    entry_id = item.get('ratingKey' if plex else 'Id')
+                    if not entry_id or kind not in ('movie', 'episode'):
                         continue
                     provider_ids = {} if plex else item.get('ProviderIds' if kind == 'movie' else 'SeriesProviderIds') or {}
-                    entries.append({'account': account, 'kind': kind, 'id': str(item_id),
+                    entries.append({'account': account, 'kind': kind, 'id': str(entry_id),
                                     'series_id': item.get('grandparentRatingKey' if plex else 'SeriesId'),
                                     'date': date, 'tmdb': provider_ids.get('Tmdb'),
                                     'title': item.get(('title' if plex else 'Name') if kind == 'movie'
@@ -193,6 +197,18 @@ class RecapWatchSync(YearWatchActivity):
 
     Only the first observed play date is stored in the ledger; no viewing history is persisted.
     """
+
+    def _connect(self, provider, env):
+        """``(base_url, headers)`` for the configured server, guarding outbound calls, or ``None``."""
+        # Emby is configured under the Jellyfin keys.
+        prefix = 'JELLYFIN' if provider == 'emby' else str(provider).upper()
+        url, token = env.get(f'{prefix}_API_URL'), env.get(f'{prefix}_TOKEN')
+        if provider not in ('plex', 'jellyfin', 'emby') or not url or not token:
+            return None
+        url = normalize_base_url(url)
+        self.guard_outbound = True
+        self.private_urls = self.allowed_urls = (url,)
+        return url.rstrip('/'), self._headers(provider == 'plex', token)
 
     async def sync(self, repo, user, env, now=None):
         """Scan watch history for the caller's recap scope and update the ledger.
@@ -301,17 +317,11 @@ class PlayedTitles(RecapWatchSync):
             watched_at}`` per title (``watched_at`` naive UTC), or ``None`` when the server is
             not configured.
         """
-        # Emby is configured under the Jellyfin keys.
-        prefix = 'JELLYFIN' if provider == 'emby' else provider.upper()
-        url, token = env.get(f'{prefix}_API_URL'), env.get(f'{prefix}_TOKEN')
-        if provider not in ('plex', 'jellyfin', 'emby') or not url or not token:
+        connection = self._connect(provider, env)
+        if connection is None:
             return None
+        url, headers = connection
         plex = provider == 'plex'
-        url = normalize_base_url(url)
-        self.guard_outbound = True
-        self.private_urls = self.allowed_urls = (url,)
-        url = url.rstrip('/')
-        headers = self._headers(plex, token)
         try:
             async with asyncio.timeout(40):
                 entries, truncated = await self._scan(plex, [str(account_id)], url, headers,
