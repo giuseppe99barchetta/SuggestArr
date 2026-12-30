@@ -324,10 +324,10 @@ class TMDbClient(BaseHTTPClient):
         return None
     
     async def get_tv_seasons(self, tmdb_id):
-        """Return a show's TVDB id and the episode count of each regular season.
+        """Return a show's TVDB id, status and the episode count of each regular season.
 
         :param tmdb_id: TMDb id of the show.
-        :return: ``{'tvdb_id': int | None, 'seasons': {season_number: episode_count}}`` (specials,
+        :return: ``{'tvdb_id': int | None, 'status': str | None, 'seasons': {season_number: episode_count}}`` (specials,
             season 0, are left out; an unknown count is None), or None when TMDb did not answer.
         """
         url = f"{self.tmdb_api_url}/tv/{int(tmdb_id)}?api_key={self.api_key}&append_to_response=external_ids"
@@ -348,7 +348,8 @@ class TMDbClient(BaseHTTPClient):
                 count = season.get('episode_count')
                 seasons[number] = count if isinstance(count, int) else None
         tvdb_id = (data.get('external_ids') or {}).get('tvdb_id')
-        return {'tvdb_id': tvdb_id if isinstance(tvdb_id, int) else None, 'seasons': seasons}
+        return {'tvdb_id': tvdb_id if isinstance(tvdb_id, int) else None, 'status': data.get('status'),
+                'seasons': seasons}
 
     async def get_metadata(self, tmdb_id, content_type):
         """

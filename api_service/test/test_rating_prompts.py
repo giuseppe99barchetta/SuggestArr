@@ -114,7 +114,7 @@ def _rating(db, identity, tmdb_id, media_type='movie'):
 
 def _run_prompts(synced=([], False, 0), finished=None):
     """``finished``: the SeriesProgress mock; by default every show is finished."""
-    async def all_finished(_self, _provider, _account, _env, tmdb_ids, _limit):
+    async def all_finished(_self, _provider, _account, _env, tmdb_ids, _limit, **_kwargs):
         return dict.fromkeys(tmdb_ids, True)
 
     with patch.object(job, 'sync_identity_history', return_value=synced) as sync, \
@@ -159,7 +159,7 @@ def test_delay_is_measured_from_the_latest_play_of_a_show(db, tg):
 
 def _progress(state):
     """A SeriesProgress mock answering from ``state`` (tmdb id -> bool; absent = unreadable)."""
-    return AsyncMock(side_effect=lambda _p, _a, _e, ids, _l: {i: state[i] for i in ids if i in state})
+    return AsyncMock(side_effect=lambda _p, _a, _e, ids, _l, **_: {i: state[i] for i in ids if i in state})
 
 
 def _asked(tg):
@@ -207,6 +207,54 @@ def test_an_unreadable_show_is_not_asked_and_is_retried_while_movies_go_out(db, 
     assert _asked(tg) == ['What did you think of Title 1 (2020)?']
     _run_prompts(finished=_progress({'6': True}))
     assert _asked(tg)[1:] == ['What did you think of Title 6 (2020)?']
+
+
+@pytest.mark.parametrize('mode', ['library', 'ended'])
+def test_the_series_setting_reaches_the_progress_check(db, tg, mode):
+    me = _setup(db, tg)
+    db.set_rating_prompt_config(2, True, 12, series_when=mode)
+    _play(db, me, 6, 30, media_type='tv')
+    progress = _progress({'6': True})
+    _run_prompts(finished=progress)
+    assert progress.await_args.kwargs == {'ended_only': mode == 'ended'}
+    assert len(_asked(tg)) == 1
+
+
+def test_switching_the_series_setting_rechecks_at_once(db, tg):
+    me = _setup(db, tg)
+    db.set_rating_prompt_config(2, True, 12, series_when='ended')
+    _play(db, me, 6, 30, media_type='tv')
+    _run_prompts(finished=_progress({'6': False}))
+    db.set_rating_prompt_config(2, True, 12, series_when='library')
+    _run_prompts(finished=_progress({'6': True}))
+    assert len(_asked(tg)) == 1
+
+
+def test_a_show_selected_under_the_old_setting_is_not_sent_after_a_change(db, tg):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    _play(db, me, 1, 13)
+
+    async def changed_meanwhile(_self, _p, _a, _e, ids, _l, **_):
+        db.set_rating_prompt_config(2, True, 12, series_when='ended')
+        return dict.fromkeys(ids, True)
+
+    _run_prompts(finished=changed_meanwhile)
+    assert _asked(tg) == ['What did you think of Title 1 (2020)?']
+
+
+def test_the_series_setting_is_validated_and_kept_when_omitted(db, tg):
+    _setup(db, tg)
+    client, db_patch = _client(db)
+    url = '/api/users/me/rating-prompts'
+    with db_patch:
+        body = {'enabled': True, 'delay_hours': 12}
+        assert client.get(url).get_json()['series_when'] == 'library'
+        assert client.put(url, json={**body, 'series_when': 'ended'}).get_json()['series_when'] == 'ended'
+        assert client.put(url, json=body).get_json()['series_when'] == 'ended'
+        for bad in ('always', '', 1, [], {}):
+            assert client.put(url, json={**body, 'series_when': bad}).status_code == 400
+        assert client.get(url).get_json()['series_when'] == 'ended'
 
 
 def test_prompts_per_run_are_capped(db, tg):
@@ -487,9 +535,9 @@ def test_settings_are_validated_saved_and_cleared_with_the_destination(db, tg):
         saved = client.put('/api/users/me/rating-prompts', json={'enabled': True, 'delay_hours': 0})
         no_discord = {'public_key': '', 'user_id': '', 'has_token': False}
         assert saved.status_code == 200 and saved.get_json() == {
-            'enabled': True, 'delay_hours': 0, 'channel': 'telegram', 'discord': no_discord}
+            'enabled': True, 'delay_hours': 0, 'series_when': 'library', 'channel': 'telegram', 'discord': no_discord}
         assert client.get('/api/users/me/rating-prompts').get_json() == {
-            'enabled': True, 'delay_hours': 0, 'channel': 'telegram', 'discord': no_discord,
+            'enabled': True, 'delay_hours': 0, 'series_when': 'library', 'channel': 'telegram', 'discord': no_discord,
             'available': True, 'reason': None}
         assert client.delete('/api/users/me/notifications').status_code == 204
         after = client.get('/api/users/me/rating-prompts').get_json()

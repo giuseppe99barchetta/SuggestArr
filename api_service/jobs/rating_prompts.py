@@ -41,7 +41,7 @@ _prompt_lock = threading.Lock()
 _answer_lock = threading.Lock()
 _offsets = {}  # Telegram bot base -> next getUpdates offset; lost on restart, replays are harmless
 _warned = set()
-_unfinished = {}  # (identity id, tmdb id) -> (latest play, checked at); lost on restart, then re-read
+_unfinished = {}  # (identity id, tmdb id, series_when) -> (latest play, checked at); lost on restart, then re-read
 
 
 class NotSent(Exception):
@@ -215,14 +215,14 @@ def _fresh_state(db, user_id, provider, identity, title):
     return config, dest
 
 
-def _without_unfinished_shows(provider, identity, candidates):
-    """Drop shows the person has not finished, or whose progress cannot be read now. Movies all stay."""
+def _without_unfinished_shows(provider, identity, candidates, series_when):
+    """Drop shows not finished under ``series_when``, or whose progress cannot be read now. Movies all stay."""
     now = time.monotonic()
     check = []
     for title in candidates:
         if title['media_type'] != 'tv':
             continue
-        seen = _unfinished.get((identity['id'], title['tmdb_id']))
+        seen = _unfinished.get((identity['id'], title['tmdb_id'], series_when))
         if not seen or seen[0] != title['watched_at'] or now - seen[1] >= SERIES_RECHECK_SECONDS:
             check.append(title)
     finished = {}
@@ -230,12 +230,13 @@ def _without_unfinished_shows(provider, identity, candidates):
         try:
             finished = run_coroutine_sync(SeriesProgress().finished(
                 provider, identity['external_user_id'], ConfigService.get_runtime_config(),
-                [title['tmdb_id'] for title in check], MAX_PROMPTS_PER_RUN), logger)
+                [title['tmdb_id'] for title in check], MAX_PROMPTS_PER_RUN,
+                ended_only=series_when == 'ended'), logger)
         except Exception as exc:
             logger.warning('Show progress not readable, shows are not asked this time: %s', type(exc).__name__)
     for title in check:
         if finished.get(title['tmdb_id']) is False:
-            _unfinished[(identity['id'], title['tmdb_id'])] = (title['watched_at'], now)
+            _unfinished[(identity['id'], title['tmdb_id'], series_when)] = (title['watched_at'], now)
     return [title for title in candidates if title['media_type'] != 'tv' or finished.get(title['tmdb_id'])]
 
 
@@ -251,7 +252,8 @@ def _prompt_user(db, user_id, provider):
     candidates = db.eligible_rating_prompt_titles(user_id, identity['id'], config['enabled_at'], _cutoff(config))
     dm_channels = {}
     asked = 0
-    for title in _without_unfinished_shows(provider, identity, candidates):
+    series_when = config['series_when']
+    for title in _without_unfinished_shows(provider, identity, candidates, series_when):
         if asked >= MAX_PROMPTS_PER_RUN:
             break
         # Everything is re-read per title: sending can take seconds, and the person may have
@@ -262,6 +264,8 @@ def _prompt_user(db, user_id, provider):
         if state is False:
             continue
         config, dest = state
+        if title['media_type'] == 'tv' and config['series_when'] != series_when:
+            continue  # the show was selected under the other rule
         if dest['channel'] == 'discord' and (dest['token'], dest['user_id']) not in dm_channels:
             # The one slow network step before the claim; the state is re-read right after it.
             try:
@@ -275,6 +279,8 @@ def _prompt_user(db, user_id, provider):
             if state is False:
                 continue
             config, dest = state
+            if title['media_type'] == 'tv' and config['series_when'] != series_when:
+                continue
             if dest['channel'] != 'discord' or (dest['token'], dest['user_id']) not in dm_channels:
                 return  # the destination changed while the DM was being opened
         prompt = db.claim_rating_prompt(user_id, identity['id'], title, config['generation'])

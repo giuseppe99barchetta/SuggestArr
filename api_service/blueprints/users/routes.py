@@ -547,7 +547,7 @@ def get_my_rating_prompts():
     """
     Return the current user's rating-prompt settings.
 
-    Response (200): { enabled, delay_hours, channel, discord: {public_key, user_id, has_token},
+    Response (200): { enabled, delay_hours, series_when, channel, discord: {public_key, user_id, has_token},
     available, reason } where ``reason`` explains why ``available`` is false. The Discord bot
     token is never returned.
     """
@@ -565,7 +565,8 @@ def set_my_rating_prompts():
     Turn "ask me to rate what I watched" on or off, and choose where and how long after a play.
 
     Request JSON: { enabled: bool, delay_hours: int 0-48, channel: 'telegram'|'discord',
-    discord: { bot_token?, public_key, user_id } }. Discord fields are saved even with
+    discord: { bot_token?, public_key, user_id }, series_when?: 'library'|'ended' (omitted keeps it) }.
+    Discord fields are saved even with
     ``enabled: false`` so setup can happen in steps; an omitted ``bot_token`` keeps the stored one.
     """
     data = request.get_json(silent=True) or {}
@@ -586,7 +587,7 @@ def set_my_rating_prompts():
     if blocker:
         return jsonify({'error': blocker}), 400
     try:
-        saved = db.set_rating_prompt_config(user_id, enabled, delay, channel, discord)
+        saved = db.set_rating_prompt_config(user_id, enabled, delay, channel, discord, data.get('series_when'))
     except RatingPromptConfigError as exc:
         logger.warning("Invalid rating prompt configuration for user_id=%s: %s", user_id, exc.user_message)
         return jsonify({'error': exc.user_message}), 400

@@ -24,6 +24,7 @@ from api_service.services.notification_formats import telegram_bot_base, telegra
 DEFAULT_DELAY_HOURS = 12
 MAX_DELAY_HOURS = 48
 CHANNELS = ('telegram', 'discord')
+SERIES_WHEN = ('library', 'ended')  # ask about a show: library fully watched, or also over on TMDB
 _KEEP = object()  # "leave this column alone" in an identity-change writer
 _HEX64 = re.compile(r'[0-9a-fA-F]{64}')
 _SNOWFLAKE = re.compile(r'\d{17,20}')
@@ -45,7 +46,7 @@ def _loads(raw) -> dict:
 
 
 def normalize_rating_prompt_config(raw: dict, generation: int = 0) -> Dict[str, Any]:
-    """Turn the stored JSON into ``{enabled, delay_hours, enabled_at, channel, discord, generation}``.
+    """Turn the stored JSON into ``{enabled, delay_hours, series_when, enabled_at, channel, discord, generation}``.
 
     ``enabled_at`` is naive UTC or None. Without a start date nothing qualifies, so a damaged
     row can never flood the user. ``discord`` holds ``bot_token``, ``public_key`` and ``user_id``
@@ -62,6 +63,7 @@ def normalize_rating_prompt_config(raw: dict, generation: int = 0) -> Dict[str, 
     return {
         'enabled': bool(raw.get('enabled')) and enabled_at is not None,
         'delay_hours': delay, 'enabled_at': enabled_at,
+        'series_when': raw.get('series_when') if raw.get('series_when') in SERIES_WHEN else 'library',
         'channel': raw.get('channel') if raw.get('channel') in CHANNELS else 'telegram',
         'discord': {key: str(discord.get(key) or '') for key in ('bot_token', 'public_key', 'user_id')},
         'generation': int(generation or 0),
@@ -171,24 +173,29 @@ class RatingPromptMixin:
         """The settings as shown to their owner: the bot token is never included."""
         discord = config['discord']
         return {'enabled': config['enabled'], 'delay_hours': config['delay_hours'], 'channel': config['channel'],
+                'series_when': config['series_when'],
                 'discord': {'public_key': discord['public_key'], 'user_id': discord['user_id'],
                             'has_token': bool(discord['bot_token'])}}
 
     def set_rating_prompt_config(self, user_id: int, enabled: bool, delay_hours: int,
-                                 channel: str = 'telegram', discord: Optional[dict] = None) -> Dict[str, Any]:
+                                 channel: str = 'telegram', discord: Optional[dict] = None,
+                                 series_when: Optional[str] = None) -> Dict[str, Any]:
         """Save the settings. ``enabled_at`` is reset on every off -> on change, never otherwise.
 
         Discord fields are validated and stored on every call that supplies them (so credentials can be saved
         with prompts still off); an omitted ``bot_token`` keeps the stored one. Changing the channel or the
-        Discord key / user id bumps the delivery generation in the same statement.
+        Discord key / user id bumps the delivery generation in the same statement. An omitted ``series_when``
+        keeps the stored one.
 
-        :raises ValueError: for an invalid delay, channel, or Discord field, or when enabling Discord without
+        :raises ValueError: for an invalid delay, channel, series_when or Discord field, or when enabling Discord without
             complete credentials.
         """
         if isinstance(delay_hours, bool) or not isinstance(delay_hours, int) or not 0 <= delay_hours <= MAX_DELAY_HOURS:
             raise RatingPromptConfigError(f'delay_hours must be a whole number from 0 to {MAX_DELAY_HOURS}')
         if channel not in CHANNELS:
             raise RatingPromptConfigError('channel must be telegram or discord')
+        if series_when is not None and series_when not in SERIES_WHEN:
+            raise RatingPromptConfigError('series_when must be library or ended')
         if discord is not None and not isinstance(discord, dict):
             raise RatingPromptConfigError('discord must be an object')
 
@@ -217,7 +224,7 @@ class RatingPromptMixin:
                     raise RatingPromptConfigError(TELEGRAM_DESTINATION_HINT)
             enabled_at = current['enabled_at'] if current['enabled'] else _utcnow()
             updated = {'enabled': bool(enabled), 'delay_hours': delay_hours, 'enabled_at': enabled_at.isoformat(),
-                       'channel': channel, 'discord': merged}
+                       'channel': channel, 'discord': merged, 'series_when': series_when or current['series_when']}
             bump = bool(raw_config) and (delivery_identity(notify, current)
                                          != delivery_identity(notify, normalize_rating_prompt_config(updated)))
             return _KEEP, updated, bump

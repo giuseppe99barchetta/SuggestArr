@@ -2,22 +2,29 @@
 
 "Available" means on the media server: specials (season 0) and missing/virtual episodes do not count.
 Only the current watched state counts, and a list or state that is not complete is "unknown".
+With ``ended_only`` the show must also be over on TMDB, and the server must hold all of its episodes.
 """
 import asyncio
+import time
+from collections import Counter
 from urllib.parse import quote
 
 from api_service.services.plex.plex_client import normalize_guid_provider_id
+from api_service.services.tmdb.tmdb_client import TMDbClient
 from api_service.services.year_recap import RecapWatchSync
 
 PLEX_OWNER_ID = '1'
 TIME_BUDGET = 40  # seconds for one user's shows
 PAGE_SIZE = 500
+TMDB_CACHE_SECONDS = 6 * 3600  # failures too, so an unreadable show is not asked for on every run
+ENDED_STATUSES = ('Ended', 'Canceled')
+_tmdb_shows = {}  # tmdb id -> (status and season lengths, or None; read at); shared by all users
 
 
 class SeriesProgress(RecapWatchSync):
     """Read-only, per-account completion of shows on Jellyfin, Emby or Plex."""
 
-    async def finished(self, provider, account_id, env, tmdb_ids, limit):
+    async def finished(self, provider, account_id, env, tmdb_ids, limit, ended_only=False):
         """Check shows in the given order until ``limit`` finished ones are found.
 
         :param provider: ``plex``, ``jellyfin`` or ``emby``.
@@ -25,6 +32,8 @@ class SeriesProgress(RecapWatchSync):
         :param env: Runtime configuration with the media server credentials.
         :param tmdb_ids: TMDB ids (strings) of the shows.
         :param limit: Stop after this many finished shows.
+        :param ended_only: Finished also needs the show to be ended or canceled on TMDB and every
+            episode TMDB counts, season by season, to be among the played ones.
         :return: ``{tmdb_id: bool}``; a show that was not checked or could not be read is absent.
             Always empty for a Plex account other than the owner, whose state cannot be read.
         :raises Exception: when the server's show list cannot be read.
@@ -38,16 +47,32 @@ class SeriesProgress(RecapWatchSync):
         url, headers = connection
         plex = provider == 'plex'
         result = {}
+        tmdb = TMDbClient(env.get('TMDB_API_KEY'), 10, 0, 0, True, 0, [], [], None, []) if ended_only else None
         try:
             async with asyncio.timeout(TIME_BUDGET):
                 library = await (self._plex_shows(url, headers) if plex else
                                  self._jellyfin_shows(url, headers, account_id))
                 for tmdb_id in tmdb_ids:
-                    check = self._plex_finished if plex else self._jellyfin_finished
+                    read = self._plex_episodes if plex else self._jellyfin_episodes
                     try:
+                        if ended_only:
+                            show = await self._tmdb_show(tmdb, tmdb_id)
+                            if show is None:
+                                continue
+                            if show['status'] not in ENDED_STATUSES:
+                                result[tmdb_id] = False
+                                continue
                         keys = library.get(tmdb_id, [])
-                        result[tmdb_id] = await (check(url, headers, keys) if plex else
-                                                 check(url, headers, account_id, keys))
+                        episodes, covered = await (read(url, headers, keys) if plex else
+                                                   read(url, headers, account_id, keys))
+                        done = bool(episodes) and all(episodes.values())
+                        if done and ended_only:
+                            # Counted, not matched by number: some shows number episodes across seasons.
+                            have = Counter(season for season, _ in covered)
+                            seasons = show['seasons']
+                            done = bool(seasons) and all(
+                                count is not None and have[season] >= count for season, count in seasons.items())
+                        result[tmdb_id] = done
                     except Exception as exc:
                         self.logger.warning('Could not read the progress of a show from %s: %s',
                                             provider, type(exc).__name__)
@@ -59,7 +84,22 @@ class SeriesProgress(RecapWatchSync):
             self.logger.warning('Reading show progress from %s took too long', provider)
         finally:
             await self.close()
+            if tmdb:
+                await tmdb.close()
         return result
+
+    async def _tmdb_show(self, tmdb, tmdb_id):
+        """TMDB status and season lengths of a show, or None when TMDB cannot tell; both are cached."""
+        cached = _tmdb_shows.get(tmdb_id)
+        if cached and time.monotonic() - cached[1] < TMDB_CACHE_SECONDS:
+            return cached[0]
+        try:
+            show = await tmdb.get_tv_seasons(tmdb_id)
+        except Exception as exc:
+            self.logger.warning('Could not read a show from TMDb: %s', type(exc).__name__)
+            show = None
+        _tmdb_shows[tmdb_id] = (show, time.monotonic())
+        return show
 
     async def _all_items(self, url, headers, plex, params=None):
         """Every item of a list, page by page.
@@ -97,12 +137,14 @@ class SeriesProgress(RecapWatchSync):
                 shows.setdefault(str(tmdb), []).append(str(item['Id']))
         return shows
 
-    async def _jellyfin_finished(self, url, headers, account_id, series_ids):
-        """Whether the account's ``UserData`` marks every episode as played.
+    async def _jellyfin_episodes(self, url, headers, account_id, series_ids):
+        """The account's ``UserData`` played state of every episode.
 
+        :return: ``({(season, number) or (season, item id): played in any copy}, {(season, number) covered})``;
+            a file holding several episodes covers each of them.
         :raises ValueError: when an episode comes without that state.
         """
-        episodes = {}  # (season, number) or item id -> played in any copy of the show
+        episodes, covered = {}, set()
         for series_id in series_ids:
             # isMissing matters: with an API key Jellyfin also lists episodes it has no file for.
             items = await self._all_items(
@@ -115,9 +157,13 @@ class SeriesProgress(RecapWatchSync):
                 played = (item.get('UserData') or {}).get('Played')
                 if not isinstance(played, bool):
                     raise ValueError('Episode without a played state')
-                key = item['Id'] if number is None else (season, number)
+                key = (season, item['Id'] if number is None else number)
                 episodes[key] = episodes.get(key, False) or played
-        return bool(episodes) and all(episodes.values())
+                covered.add(key)
+                end = item.get('IndexNumberEnd')
+                if isinstance(number, int) and isinstance(end, int):
+                    covered.update((season, n) for n in range(number + 1, min(end, number + 50) + 1))
+        return episodes, covered
 
     async def _plex_shows(self, url, headers):
         """``{tmdb_id: [rating keys]}`` across the show libraries."""
@@ -135,9 +181,12 @@ class SeriesProgress(RecapWatchSync):
                         shows.setdefault(str(tmdb), []).append(str(item['ratingKey']))
         return shows
 
-    async def _plex_finished(self, url, headers, series_keys):
-        """Whether the owner currently has every episode marked as watched (``viewCount``)."""
-        episodes = {}  # (season, number) or rating key -> watched in any copy of the show
+    async def _plex_episodes(self, url, headers, series_keys):
+        """The owner's current watched state (``viewCount``) of every episode.
+
+        :return: Like :meth:`_jellyfin_episodes`; Plex lists each episode of a shared file on its own.
+        """
+        episodes = {}
         for series_key in series_keys:
             items = await self._all_items(f'{url}/library/metadata/{quote(series_key, safe="")}/allLeaves',
                                           headers, True)
@@ -145,6 +194,6 @@ class SeriesProgress(RecapWatchSync):
                 season, number = item.get('parentIndex'), item.get('index')
                 if season == 0:
                     continue
-                key = str(item['ratingKey']) if number is None else (season, number)
+                key = (season, str(item['ratingKey']) if number is None else number)
                 episodes[key] = episodes.get(key, False) or bool(item.get('viewCount'))
-        return bool(episodes) and all(episodes.values())
+        return episodes, episodes.keys()

@@ -113,6 +113,13 @@
               <input v-model.number="ratingPrompt.delay_hours" type="number" min="0" max="48" step="1" class="ui-input" required :disabled="ratingPromptBusy" />
               <span class="text-xs font-normal text-ink-4">Movies are asked once; a show is asked once, not per episode. Titles you already rated are skipped. Use a bot only SuggestArr uses, in a private chat with you.</span>
             </label>
+            <label class="ui-label">Ask about a show
+              <select v-model="ratingPrompt.series_when" class="ui-input" :disabled="ratingPromptBusy">
+                <option value="library">When I have watched every episode in the library</option>
+                <option value="ended">Only once it has ended and I have watched all of it</option>
+              </select>
+              <span class="text-xs font-normal text-ink-4">Specials do not count. "Ended" means ended or canceled on TMDB.</span>
+            </label>
             <p v-if="!ratingPrompt.available && ratingPrompt.reason" class="text-xs text-ink-3">{{ ratingPrompt.reason }}</p>
             <div class="flex flex-wrap gap-2">
               <button type="submit" class="ui-btn-primary" :disabled="ratingPromptBusy">Save</button>
@@ -328,7 +335,7 @@ export default {
         { value: 'telegram', label: 'Telegram', icon: 'fab fa-telegram-plane' },
         { value: 'discord', label: 'Discord', icon: 'fab fa-discord' },
       ],
-      ratingPrompt: { enabled: false, delay_hours: 12, channel: 'telegram', discord: { public_key: '', user_id: '', has_token: false }, available: false, reason: '' },
+      ratingPrompt: { enabled: false, delay_hours: 12, series_when: 'library', channel: 'telegram', discord: { public_key: '', user_id: '', has_token: false }, available: false, reason: '' },
       discordToken: '',
       ratingPromptBusy: false,
       ratingPromptSavedEnabled: false,
@@ -606,7 +613,7 @@ export default {
         const discord = this.ratingPrompt.channel === 'discord'
           ? { public_key: this.ratingPrompt.discord.public_key, user_id: this.ratingPrompt.discord.user_id, ...(this.discordToken ? { bot_token: this.discordToken } : {}) }
           : undefined;
-        await saveMyRatingPrompts({ enabled: this.ratingPrompt.enabled, delay_hours: this.ratingPrompt.delay_hours, channel: this.ratingPrompt.channel, discord });
+        await saveMyRatingPrompts({ enabled: this.ratingPrompt.enabled, delay_hours: this.ratingPrompt.delay_hours, series_when: this.ratingPrompt.series_when, channel: this.ratingPrompt.channel, discord });
         this.ratingPromptSavedEnabled = this.ratingPrompt.enabled;
         await this.loadRatingPrompt();
         this.ratingPromptSuccess = this.ratingPrompt.enabled ? 'Saved. You will be asked about titles you watch from now on.' : 'Rating prompts are off.';

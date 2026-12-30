@@ -533,7 +533,7 @@ async function mockPersonalNotifications(page, initial = null) {
     calls.push(`${route.request().method()} /api/users/me/rating-prompts`);
     const available = saved?.format === "telegram";
     return route.fulfill({ headers: cors, json: {
-      enabled: available, available, delay_hours: 12, channel: "telegram",
+      enabled: available, available, delay_hours: 12, series_when: "library", channel: "telegram",
       discord: { public_key: "", user_id: "", has_token: false },
     } });
   });
@@ -571,6 +571,7 @@ test("a user can disable availability messages and keep their Telegram rating pr
   const ratingPrompts = page.getByRole("checkbox", { name: "Ask me to rate what I watched" });
   await expect(telegramDestination).toHaveValue(url);
   await expect(ratingPrompts).toBeChecked();
+  await expect(page.getByRole("combobox", { name: /Ask about a show/ })).toHaveValue("library");
   await expect(availability).toBeChecked();
   await availability.uncheck();
   await card.getByRole("button", { name: "Save" }).click();

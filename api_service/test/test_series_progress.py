@@ -1,6 +1,6 @@
 """SeriesProgress: has one account played every available episode of a show?"""
 import asyncio
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -11,12 +11,12 @@ ENV = {'JELLYFIN_API_URL': 'http://jf:8096', 'JELLYFIN_TOKEN': 't',
        'PLEX_API_URL': 'http://plex:32400', 'PLEX_TOKEN': 't'}
 
 
-def _finished(fake, provider='jellyfin', account='u1', tmdb_ids=('10',), limit=5):
+def _finished(fake, provider='jellyfin', account='u1', tmdb_ids=('10',), limit=5, ended_only=False):
     async def _json(self, url, headers, params=None):
         return fake(url.split(':', 2)[2].split('/', 1)[1], params or {})
 
     with patch.object(SeriesProgress, '_json', _json):
-        return asyncio.run(SeriesProgress().finished(provider, account, ENV, list(tmdb_ids), limit))
+        return asyncio.run(SeriesProgress().finished(provider, account, ENV, list(tmdb_ids), limit, ended_only=ended_only))
 
 
 def _ep(number, played, season=1, **extra):
@@ -178,3 +178,78 @@ def test_an_incomplete_plex_episode_list_is_unknown(container):
     shows = _plex([])
     assert _finished(lambda path, params: {'MediaContainer': container} if path.endswith('allLeaves')
                      else shows(path, params), provider='plex', account='1') == {}
+
+
+# ── ended_only: the show is over on TMDB and every one of its episodes was played ──────────
+
+
+@pytest.fixture(autouse=True)
+def _fresh_tmdb_cache():
+    series_progress._tmdb_shows.clear()
+
+
+def _ended(fake, shows, provider='jellyfin', tmdb_ids=('10',), limit=5, calls=None):
+    """``shows``: tmdb id -> what ``TMDbClient.get_tv_seasons`` returns."""
+    async def get_tv_seasons(_self, tmdb_id):
+        if calls is not None:
+            calls.append(tmdb_id)
+        return shows.get(tmdb_id)
+
+    with patch.object(series_progress.TMDbClient, 'get_tv_seasons', get_tv_seasons):
+        return _finished(fake, provider, '1' if provider == 'plex' else 'u1', tmdb_ids, limit, ended_only=True)
+
+
+def _show(status='Ended', **seasons):
+    return {'status': status, 'seasons': {int(k[1:]): v for k, v in seasons.items()}}
+
+
+@pytest.mark.parametrize('episodes, show, expected', [
+    ([_ep(1, True), _ep(2, True)], _show(s1=2), True),
+    ([_ep(1, True), _ep(2, True)], _show('Canceled', s1=2), True),
+    ([_ep(1, True), _ep(2, True)], _show('Returning Series', s1=2), False),
+    ([_ep(1, True)], _show(s1=2), False),                                   # an episode was deleted
+    ([_ep(1, True), _ep(2, True)], _show(s1=2, s2=1), False),               # only some seasons on the server
+    ([_ep(1, True), _ep(2, True), _ep(1, True, season=2)], _show(s1=3), False),  # seasons do not stand in
+    ([_ep(1, True), _ep(2, False)], _show(s1=2), False),
+    ([_ep(1, True), _ep(2, True), _ep(1, False, season=0)], _show(s1=2), True),
+    ([_ep(26, True, season=2), _ep(27, True, season=2)], _show(s2=2), True),     # absolute numbering
+    ([_ep(1, True, IndexNumberEnd=2)], _show(s1=2), True),                       # one file, two episodes
+    ([_ep(1, True)], _show(s1=None), False),                                     # length unknown
+    ([_ep(1, True)], _show(), False),
+])
+def test_ended_only_needs_an_ended_show_and_all_of_its_episodes(episodes, show, expected):
+    assert _ended(_jellyfin({'s1': ('10', episodes)}), {'10': show}) == {'10': expected}
+
+
+def test_ended_only_works_for_the_plex_owner():
+    leaves = [_leaf(1, viewCount=1), _leaf(2, viewCount=1)]
+    assert _ended(_plex(leaves), {'10': _show(s1=2)}, provider='plex') == {'10': True}
+    series_progress._tmdb_shows.clear()
+    assert _ended(_plex(leaves), {'10': _show(s1=3)}, provider='plex') == {'10': False}
+
+
+def test_shows_not_over_or_unreadable_on_tmdb_cost_no_episode_reads_and_do_not_use_up_the_limit():
+    calls, tmdb_calls = [], []
+    library = {sid: (sid, [_ep(1, True)]) for sid in ('1', '2', '3')}
+    shows = {'1': _show('Returning Series', s1=1), '3': _show(s1=1)}  # '2' is unreadable
+    fake = _jellyfin(library, calls)
+    for _ in range(2):
+        assert _ended(fake, shows, tmdb_ids=['1', '2', '3'], limit=1, calls=tmdb_calls) == {'1': False, '3': True}
+    assert tmdb_calls == ['1', '2', '3']  # remembered, failures too
+    assert [path for path, _ in calls if path.startswith('Shows/')] == ['Shows/3/Episodes'] * 2
+    with patch.object(series_progress, 'TMDB_CACHE_SECONDS', 0):
+        _ended(fake, shows, tmdb_ids=['2'], calls=tmdb_calls)
+    assert tmdb_calls[-1] == '2' and len(tmdb_calls) == 4
+
+
+def test_a_tmdb_client_that_raises_is_remembered_as_unreadable():
+    tmdb = AsyncMock(side_effect=ValueError('not json'))
+    with patch.object(series_progress.TMDbClient, 'get_tv_seasons', tmdb):
+        for _ in range(2):
+            assert _finished(_jellyfin({'s1': ('10', [_ep(1, True)])}), ended_only=True) == {}
+    assert tmdb.await_count == 1
+
+
+def test_the_library_rule_never_asks_tmdb():
+    with patch.object(series_progress.TMDbClient, 'get_tv_seasons', AsyncMock(side_effect=AssertionError)):
+        assert _finished(_jellyfin({'s1': ('10', [_ep(1, True)])})) == {'10': True}
