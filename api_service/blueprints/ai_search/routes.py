@@ -104,8 +104,9 @@ def _record_local_request(media_type, tmdb_id, metadata, rationale):
 
 @ai_search_bp.before_request
 def require_ai_search_page():
-    """Searching and requesting belong to the AI Search page; personal history stays open."""
-    if request.endpoint in ("ai_search.ai_search_query", "ai_search.ai_search_request", "ai_search.ai_search_people"):
+    """Searching, requesting and clearing the shared seen list belong to the AI Search page."""
+    if request.endpoint in ("ai_search.ai_search_query", "ai_search.ai_search_request", "ai_search.ai_search_people",
+                            "ai_search.ai_search_seen_clear"):
         return require_tab("ai_search")
     return None
 

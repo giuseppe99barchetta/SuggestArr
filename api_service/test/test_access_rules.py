@@ -116,3 +116,10 @@ def test_clients_cannot_create_system_jobs():
     assert not repository.return_value.create_job.call_args.args[0].get("is_system")
 
 
+def test_clearing_the_shared_seen_history_needs_the_ai_search_page():
+    client = _app(ai_routes.ai_search_bp, "/api/ai-search", NO_PAGES).test_client()
+    with patch.object(ai_routes, "DatabaseManager") as database:
+        assert client.delete("/api/ai-search/seen", json={}).status_code == 403
+    database.assert_not_called()
+
+
