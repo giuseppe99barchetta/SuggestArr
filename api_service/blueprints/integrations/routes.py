@@ -5,6 +5,8 @@ from api_service.utils.ssrf_guard import normalize_base_url
 
 from flask import Blueprint, g, jsonify, request
 
+from api_service.auth.limiter import limiter
+
 from api_service.blueprints.users.routes import PLEX_OWNER_UNKNOWN_ERROR, _reconcile_plex_account_id
 from api_service.config.logger_manager import LoggerManager
 from api_service.db.database_manager import DatabaseManager
@@ -126,18 +128,21 @@ def _link_jellyfin_like(provider: str):
 
 
 @integrations_bp.route("/jellyfin/link", methods=["POST"])
+@limiter.limit("10 per minute")
 def link_my_jellyfin_account():
     """Allow an authenticated user to link their own Jellyfin account."""
     return _link_jellyfin_like("jellyfin")
 
 
 @integrations_bp.route("/emby/link", methods=["POST"])
+@limiter.limit("10 per minute")
 def link_my_emby_account():
     """Allow an authenticated user to link their own Emby account."""
     return _link_jellyfin_like("emby")
 
 
 @integrations_bp.route("/plex/link", methods=["POST"])
+@limiter.limit("10 per minute")
 def link_my_plex_account():
     """Allow an authenticated user to link their own Plex account using credentials."""
     try:

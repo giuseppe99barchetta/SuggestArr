@@ -123,3 +123,13 @@ def test_clearing_the_shared_seen_history_needs_the_ai_search_page():
     database.assert_not_called()
 
 
+def test_account_link_attempts_are_limited_like_sign_ins():
+    app = _app(integration_routes.integrations_bp, "/api/integrations", NO_PAGES)
+    limiter.init_app(app)
+    limiter.reset()
+    client = app.test_client()
+    with patch.object(integration_routes, "_read_credentials", side_effect=ValueError("no")):
+        for provider in ("jellyfin", "emby", "plex"):
+            codes = [client.post(f"/api/integrations/{provider}/link", json={}).status_code for _ in range(11)]
+            assert codes[-1] == 429, provider
+    limiter.reset()
