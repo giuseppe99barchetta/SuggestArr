@@ -197,13 +197,13 @@ class TestAiSearchRequest(unittest.IsolatedAsyncioTestCase):
         with app.test_request_context(json={"tmdb_id": 42}), \
              patch("api_service.blueprints.ai_search.routes.ConfigService.get_runtime_config", return_value=config), \
              patch("api_service.blueprints.ai_search.routes.DatabaseManager"), \
-             patch("api_service.blueprints.ai_search.routes.aiohttp.ClientSession",
+             patch("api_service.blueprints.ai_search.routes.GuardedSession",
                    side_effect=[session_request, api_key_request]) as client_session:
             response, status = await ai_search_request.__wrapped__()
 
         self.assertEqual(status, 200)
         self.assertEqual(response.get_json()["status"], "success")
-        self.assertEqual(client_session.call_args_list[0].kwargs["cookies"], {"connect.sid": "restricted-session"})
+        self.assertEqual(session_request.post.call_args.kwargs["cookies"], {"connect.sid": "restricted-session"})
         self.assertEqual(client_session.call_args_list[1].kwargs["headers"]["X-Api-Key"], "api-key")
 
     async def test_tv_request_sends_no_tvdb_id_and_keeps_metadata_on_requested_id(self):
@@ -216,7 +216,7 @@ class TestAiSearchRequest(unittest.IsolatedAsyncioTestCase):
         with app.test_request_context(json=body), \
              patch("api_service.blueprints.ai_search.routes.ConfigService.get_runtime_config", return_value=config), \
              patch("api_service.blueprints.ai_search.routes.DatabaseManager") as database, \
-             patch("api_service.blueprints.ai_search.routes.aiohttp.ClientSession", return_value=session):
+             patch("api_service.blueprints.ai_search.routes.GuardedSession", return_value=session):
             response, status = await ai_search_request.__wrapped__()
 
         self.assertEqual(status, 200)

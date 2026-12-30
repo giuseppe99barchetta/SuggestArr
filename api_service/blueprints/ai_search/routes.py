@@ -5,7 +5,6 @@ AI Search blueprint — semantic movie/TV search powered by LLM + TMDB.
 import asyncio
 import re
 
-import aiohttp
 from flask import Blueprint, g, jsonify, request
 
 from api_service.auth.limiter import limiter
@@ -17,6 +16,7 @@ from api_service.db.database_manager import DatabaseManager
 from api_service.services.ai_search.ai_search_service import AiSearchService
 from api_service.services.arr.arr_client import ArrClient
 from api_service.services.config_service import ConfigService
+from api_service.services.http.guarded_session import GuardedSession
 from api_service.services.llm.llm_service import MAX_GROUP_PEOPLE, get_llm_client
 
 MAX_QUERY_CHARS = 500
@@ -449,8 +449,8 @@ async def ai_search_request():
             if auth_name == "API key":
                 headers["X-Api-Key"] = seer_token
 
-            async with aiohttp.ClientSession(headers=headers, cookies=cookies) as session:
-                async with session.post(url, json=req_payload, timeout=10) as response:
+            async with GuardedSession(private_urls=(url,), allowed_urls=(url,), headers=headers) as session:
+                async with session.post(url, json=req_payload, cookies=cookies, timeout=10) as response:
                     if response.status == 403 and auth_name == "session":
                         logger.warning("Seer session cannot submit requests; retrying with API key")
                         continue
