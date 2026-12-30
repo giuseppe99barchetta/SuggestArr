@@ -494,6 +494,24 @@ class TestPlexOAuthPoll(_MediaLinkBase):
         self.assertEqual(stored['external_username'], 'plexuser')
         self.assertTrue(stored['verified'])
 
+    def test_a_non_owner_name_match_keeps_the_plex_tv_id(self):
+        """Only the owner has a local id; anyone else sharing a name is another account."""
+        self.FakeDB.get_media_profiles_by_provider = lambda _self, provider: []
+        self.FakeDB.move_media_user_identity = lambda _self, *args, **kwargs: True
+        poll_response = MagicMock()
+        poll_response.json.return_value = {"authToken": "tok"}
+        user_response = MagicMock()
+        user_response.json.return_value = {"id": 777, "username": "kid"}
+
+        with patch('api_service.blueprints.users.routes.http_requests.get',
+                   side_effect=[poll_response, user_response]), \
+             patch('api_service.blueprints.users.routes.list_plex_server_users',
+                   return_value=[{"id": 1, "name": "owner"}, {"id": 555, "name": "Kid"}]):
+            resp = self.client.post('/api/users/me/link/plex/oauth-poll', json={"pin_id": 99})
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self._profiles[0]['external_user_id'], '777')
+
     def test_user_info_error_returns_502(self):
         poll_response = MagicMock()
         poll_response.json.return_value = {"authToken": "plex-token-abc"}

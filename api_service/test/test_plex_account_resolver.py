@@ -74,8 +74,13 @@ class TestCanonicalPlexAccountId(unittest.TestCase):
         self.assertEqual(canonical_plex_account_id(users, "999", "Sam"), "999")
 
     def test_server_entries_without_a_name_are_skipped(self):
-        users = [{"id": 1, "name": None}, {"id": 2, "name": "Wirewraith"}]
-        self.assertEqual(canonical_plex_account_id(users, "999", "Wirewraith"), "2")
+        users = [{"id": 2, "name": None}, {"id": 1, "name": "Wirewraith"}]
+        self.assertEqual(canonical_plex_account_id(users, "999", "Wirewraith"), "1")
+
+    def test_only_the_owner_is_matched_by_name(self):
+        self.assertEqual(
+            canonical_plex_account_id(SERVER_USERS, "999", "cassielouwho"), "999",
+        )
 
 
 class _DBBase(unittest.TestCase):
@@ -253,6 +258,18 @@ class TestReconcilePlexProfiles(_DBBase):
             self.db.get_user_media_profiles(uid)[0]['external_user_id'], '3502706',
         )
 
+    def test_a_non_owner_name_match_is_not_repointed(self):
+        uid = self._user()
+        self.db.create_user_media_profile(
+            uid, 'plex', '77777777', 'cassielouwho', access_token='tok', verified=True,
+        )
+
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: SERVER_USERS), 0)
+
+        self.assertEqual(
+            self.db.get_user_media_profiles(uid)[0]['external_user_id'], '77777777',
+        )
+
     def test_an_unreachable_server_changes_nothing(self):
         uid, _ = self._stranded_profile()
 
@@ -408,21 +425,6 @@ class TestReconcileCollisions(_DBBase):
         still_there = self.db.get_media_user_identity('plex', '99999999')
         self.assertEqual(still_there['id'], identity['id'])
         self.assertTrue(self.db.get_simkl_account_link(identity['id'])['connected'])
-
-    def test_an_uncontested_repair_still_happens_alongside_a_contested_one(self):
-        blocked = self._profile('Wirewraith', '14621895')
-        self._profile('Wirewraith', '1')
-        # cassielouwho is stranded under a plex.tv id nobody else wants.
-        free = self._profile('cassielouwho', '77777777')
-
-        self.assertEqual(reconcile_plex_profiles(self.db, lambda: SERVER_USERS), 1)
-
-        self.assertEqual(
-            self.db.get_user_media_profiles(free)[0]['external_user_id'], '18397891',
-        )
-        self.assertEqual(
-            self.db.get_user_media_profiles(blocked)[0]['external_user_id'], '14621895',
-        )
 
 
 if __name__ == '__main__':

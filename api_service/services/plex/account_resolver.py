@@ -17,6 +17,8 @@ from api_service.config.logger_manager import LoggerManager
 
 logger = LoggerManager.get_logger(__name__)
 
+PLEX_OWNER_ID = "1"
+
 
 def list_plex_server_users() -> List[Dict[str, Any]]:
     """Return the configured Plex server's users, or [] when unavailable.
@@ -58,7 +60,9 @@ def canonical_plex_account_id(
 
     Falls back to the plex.tv id whenever the match is not certain: a wrong
     match would attach one person's watch history to another, which is far
-    worse than leaving an id that simply resolves to nothing.
+    worse than leaving an id that simply resolves to nothing. Only the owner is
+    matched by name: every other user already carries their plex.tv id, so a
+    different id under the same name is a different account.
     """
     account_id = str(plex_account_id)
     if not server_users:
@@ -78,9 +82,7 @@ def canonical_plex_account_id(
     ]
     # Ambiguity means the name is not a reliable key on this server, so no
     # guess is made.
-    if len(matches) == 1:
-        return matches[0]
-    return account_id
+    return PLEX_OWNER_ID if matches == [PLEX_OWNER_ID] else account_id
 
 
 def reconcile_plex_profiles(db, list_server_users: Callable[[], List[Dict[str, Any]]]) -> int:
