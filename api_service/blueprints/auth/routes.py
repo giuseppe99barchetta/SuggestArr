@@ -599,6 +599,9 @@ def update_me():
     if new_username:
         if len(new_username) > 64:
             return jsonify({"error": "Username must be 64 characters or fewer"}), 400
+        # The proxy signs people in by this name, so it is not theirs to choose.
+        if new_username != g.current_user.get("username") and _resolve_auth_mode() == "trusted_header":
+            return jsonify({"error": "The username is managed by your sign-in proxy"}), 403
         updates["username"] = new_username
 
     # --- Password change ---

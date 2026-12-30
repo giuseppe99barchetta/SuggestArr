@@ -83,3 +83,15 @@ def test_browser_form_posts_from_other_origins_get_no_implicit_identity(mode):
         assert client.get("/api/thing", headers=other).status_code == 200
 
 
+@pytest.mark.parametrize("mode, expected", [("trusted_header", 403), ("enabled", 200)])
+def test_usernames_are_fixed_when_the_proxy_names_the_account(db, mode, expected):
+    with db.get_connection() as conn:
+        conn.execute("INSERT INTO auth_users(id,username,password_hash,role) VALUES (2,'bob','h','user')")
+        conn.commit()
+    client = _app(auth_routes.auth_bp, "/api/auth", NO_PAGES).test_client()
+    with patch.object(auth_routes, "DatabaseManager", return_value=db), \
+            patch.object(auth_routes, "_resolve_auth_mode", return_value=mode):
+        assert client.patch("/api/auth/me", json={"username": "alice"}).status_code == expected
+        assert client.patch("/api/auth/me", json={"username": "bob" if expected == 403 else "alice"}).status_code == 200
+
+
