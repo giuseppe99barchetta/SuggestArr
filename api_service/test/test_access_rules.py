@@ -95,6 +95,20 @@ def test_usernames_are_fixed_when_the_proxy_names_the_account(db, mode, expected
         assert client.patch("/api/auth/me", json={"username": "bob" if expected == 403 else "alice"}).status_code == 200
 
 
+@pytest.mark.parametrize("mode, offered", [("trusted_header", False), ("enabled", True)])
+def test_self_registration_is_closed_when_the_proxy_names_the_account(db, monkeypatch, mode, offered):
+    monkeypatch.setattr(limiter, "enabled", False)
+    client = _app(auth_routes.auth_bp, "/api/auth").test_client()
+    with patch.object(auth_routes, "DatabaseManager", return_value=db), \
+            patch.object(auth_routes, "_resolve_auth_mode", return_value=mode), \
+            patch.object(auth_routes.ConfigService, "get_runtime_config",
+                         return_value={"ALLOW_REGISTRATION": True}):
+        assert client.get("/api/auth/status").get_json()["allow_registration"] is offered
+        response = client.post("/api/auth/register", json={"username": "alice", "password": "long-enough-password"})
+    assert response.status_code == (201 if offered else 403), response.get_json()
+    assert bool(db.get_auth_user_by_username("alice")) is offered
+
+
 @pytest.mark.parametrize("action", ["preview", "runs"])
 def test_public_api_job_actions_need_the_jobs_page(action):
     client = _app(v1.public_api_v1_bp, "/api/v1", NO_PAGES).test_client()

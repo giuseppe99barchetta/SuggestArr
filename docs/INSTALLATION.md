@@ -724,7 +724,8 @@ Authentication is enabled by default and should stay enabled.
 
 Important options:
 
-- `ALLOW_REGISTRATION=false`: default. Only admins create users.
+- `ALLOW_REGISTRATION=false`: default. Only admins create users. Sign-ups stay
+  closed with `AUTH_MODE=trusted_header`, whatever this is set to.
 - `REGISTRATION_DEFAULT_TABS=requests,jobs,profile`: pages a self-registered
   account can see. Profile is always included. Set it under **Users** when
   sign-ups are on.
