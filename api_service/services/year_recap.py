@@ -57,15 +57,13 @@ class YearWatchActivity(BaseHTTPClient):
             headers['Authorization'] = f'MediaBrowser Token="{token}"'
         return headers
 
-    async def _scan(self, plex, ids, url, headers, start, end, server=False, max_pages=MAX_PAGES,
-                    item_id=None):
+    async def _scan(self, plex, ids, url, headers, start, end, server=False, max_pages=MAX_PAGES):
         """Read played movies and episodes between ``start`` (inclusive) and ``end`` (exclusive).
 
         :param plex: ``True`` for Plex history, ``False`` for the Jellyfin last-played snapshot.
         :param ids: Account IDs to read; ignored when ``server`` is set.
         :param server: Read every account on the server.
         :param max_pages: Pages of ``PAGE_SIZE`` plays read per account before the scan counts as truncated.
-        :param item_id: Plex only: read the plays of one movie or show (``metadataItemID``).
         :return: Tuple ``(entries, truncated)``. Each entry has ``account``, ``kind``, ``id``,
             ``series_id``, ``date``, ``tmdb`` (when the provider reports it inline) and, for
             episodes, ``season`` and ``episode`` numbers (None when the server omits them).
@@ -83,8 +81,6 @@ class YearWatchActivity(BaseHTTPClient):
                               'X-Plex-Container-Size': PAGE_SIZE}
                     if user_id is not None:
                         params['accountID'] = user_id
-                    if item_id is not None:
-                        params['metadataItemID'] = item_id
                     payload = await self._json(f'{url}/status/sessions/history/all', headers, params)
                     container = payload.get('MediaContainer', {})
                     items = container.get('Metadata', [])
@@ -119,11 +115,11 @@ class YearWatchActivity(BaseHTTPClient):
                     if not start <= date < end:
                         continue
                     kind = item.get('type' if plex else 'Type', '').lower()
-                    entry_id = item.get('ratingKey' if plex else 'Id')
-                    if not entry_id or kind not in ('movie', 'episode'):
+                    item_id = item.get('ratingKey' if plex else 'Id')
+                    if not item_id or kind not in ('movie', 'episode'):
                         continue
                     provider_ids = {} if plex else item.get('ProviderIds' if kind == 'movie' else 'SeriesProviderIds') or {}
-                    entries.append({'account': account, 'kind': kind, 'id': str(entry_id),
+                    entries.append({'account': account, 'kind': kind, 'id': str(item_id),
                                     'series_id': item.get('grandparentRatingKey' if plex else 'SeriesId'),
                                     'date': date, 'tmdb': provider_ids.get('Tmdb'),
                                     'title': item.get(('title' if plex else 'Name') if kind == 'movie'

@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
+from api_service.services import series_progress
 from api_service.services.series_progress import SeriesProgress
 
 ENV = {'JELLYFIN_API_URL': 'http://jf:8096', 'JELLYFIN_TOKEN': 't',
@@ -23,17 +24,33 @@ def _ep(number, played, season=1, **extra):
             'UserData': {'Played': played}, **extra}
 
 
+def _page(items, params):
+    start = params.get('StartIndex', params.get('startIndex', 0))
+    return items[start:start + params.get('Limit', params.get('limit', len(items)))]
+
+
+def _jellyfin_list(items, params):
+    return {'Items': _page(items, params), 'TotalRecordCount': len(items)}
+
+
+def _plex_list(items, params):
+    start = params.get('X-Plex-Container-Start', 0)
+    page = items[start:start + params.get('X-Plex-Container-Size', len(items))]
+    return {'MediaContainer': {'Metadata': page, 'size': len(page), 'totalSize': len(items)}}
+
+
 def _jellyfin(shows, calls=None):
     """``shows``: series id -> (tmdb id, episodes or an Exception)."""
     def fake(path, params):
         if calls is not None:
             calls.append((path, params))
         if path == 'Users/u1/Items':
-            return {'Items': [{'Id': sid, 'ProviderIds': {'Tmdb': tmdb}} for sid, (tmdb, _) in shows.items()]}
+            return _jellyfin_list(
+                [{'Id': sid, 'ProviderIds': {'Tmdb': tmdb}} for sid, (tmdb, _) in shows.items()], params)
         episodes = shows[path.split('/')[1]][1]
         if isinstance(episodes, Exception):
             raise episodes
-        return {'Items': episodes}
+        return _jellyfin_list(episodes, params)
     return fake
 
 
@@ -87,43 +104,76 @@ def test_an_unreachable_server_raises_and_an_unconfigured_one_knows_nothing():
         assert _finished(down) == {}
 
 
-def _plex(leaves, history, calls=None):
+def test_every_page_of_episodes_is_read():
+    episodes = [_ep(n, n != 5) for n in range(1, 6)]
+    with patch.object(series_progress, 'PAGE_SIZE', 2):
+        assert _finished(_jellyfin({'s1': ('10', episodes)})) == {'10': False}
+        episodes[-1] = _ep(5, True)
+        assert _finished(_jellyfin({'s1': ('10', episodes)})) == {'10': True}
+
+
+@pytest.mark.parametrize('payload', [
+    {'Items': [_ep(1, True)], 'TotalRecordCount': 2},   # the server never sends the second one
+    {'Items': [], 'TotalRecordCount': 2},
+    {'Items': [_ep(1, True)]},                          # no way to tell whether that is all
+])
+def test_an_incomplete_episode_list_is_unknown(payload):
+    shows = _jellyfin({'s1': ('10', [])})
+    assert _finished(lambda path, params: payload if path.startswith('Shows/') else shows(path, params)) == {}
+
+
+@pytest.mark.parametrize('user_data', [None, {}, {'Played': None}])
+def test_an_episode_without_a_played_state_is_unknown_not_unplayed(user_data):
+    episode = _ep(2, False)
+    episode['UserData'] = user_data
+    assert _finished(_jellyfin({'s1': ('10', [_ep(1, True), episode])})) == {}
+
+
+def _plex(leaves, calls=None):
     def fake(path, params):
         if calls is not None:
             calls.append((path, params))
         if path == 'library/sections':
             return {'MediaContainer': {'Directory': [{'key': '1', 'type': 'movie'}, {'key': '2', 'type': 'show'}]}}
         if path == 'library/sections/2/all':
-            return {'MediaContainer': {'Metadata': [{'ratingKey': '50', 'Guid': [{'id': 'tmdb://10'}]}]}}
-        if path == 'library/metadata/50/allLeaves':
-            return {'MediaContainer': {'Metadata': leaves}}
-        assert path == 'status/sessions/history/all' and params['metadataItemID'] == '50'
-        return {'MediaContainer': {'Metadata': history, 'totalSize': len(history)}}
+            return _plex_list([{'ratingKey': '50', 'Guid': [{'id': 'tmdb://10'}]}], params)
+        assert path == 'library/metadata/50/allLeaves'
+        return _plex_list(leaves, params)
     return fake
 
 
-def _leaf(key, season=1, **extra):
-    return {'ratingKey': key, 'parentIndex': season, 'index': int(key), **extra}
+def _leaf(number, season=1, **extra):
+    return {'ratingKey': str(number), 'parentIndex': season, 'index': number, **extra}
 
 
-def _play(key, account):
-    return {'ratingKey': key, 'accountID': account, 'type': 'episode', 'viewedAt': 1_700_000_000}
-
-
-@pytest.mark.parametrize('history, expected', [
-    ([_play('1', 7), _play('2', 7)], True),
-    ([_play('1', 7)], False),
-    ([_play('1', 7), _play('2', 1)], False),     # the owner's play is not this person's
-    ([_play('1', 7), _play('99', 7)], False),    # a play of something else
+@pytest.mark.parametrize('leaves, expected', [
+    ([_leaf(1, viewCount=1), _leaf(2, viewCount=2), _leaf(3, season=0)], True),
+    # Watched once and then marked as unwatched: history still has the play, the current state does not.
+    ([_leaf(1, viewCount=1), _leaf(2)], False),
 ])
-def test_plex_shared_user_is_judged_only_by_their_own_history(history, expected):
-    # viewCount is the token owner's state and must not count for anyone else.
-    leaves = [_leaf('1', viewCount=1), _leaf('2', viewCount=1), _leaf('3', season=0)]
+def test_plex_owner_is_judged_by_the_current_watched_state(leaves, expected):
     calls = []
-    assert _finished(_plex(leaves, history, calls), provider='plex', account='7') == {'10': expected}
-    assert calls[-1][1]['accountID'] == '7'
+    assert _finished(_plex(leaves, calls), provider='plex', account='1') == {'10': expected}
+    assert not any('history' in path for path, _ in calls)
 
 
-def test_plex_owner_also_counts_episodes_marked_as_watched():
-    leaves = [_leaf('1', viewCount=1), _leaf('2')]
-    assert _finished(_plex(leaves, [_play('2', 1)]), provider='plex', account='1') == {'10': True}
+def test_plex_other_accounts_have_no_readable_state_so_nothing_is_asked_or_fetched():
+    calls = []
+    assert _finished(_plex([_leaf(1, viewCount=1)], calls), provider='plex', account='7') == {}
+    assert calls == []
+
+
+def test_every_page_of_plex_episodes_is_read():
+    leaves = [_leaf(1, viewCount=1), _leaf(2, viewCount=1), _leaf(3)]
+    with patch.object(series_progress, 'PAGE_SIZE', 2):
+        assert _finished(_plex(leaves), provider='plex', account='1') == {'10': False}
+
+
+@pytest.mark.parametrize('container', [
+    {'Metadata': [_leaf(1, viewCount=1)], 'size': 1, 'totalSize': 2},
+    {'Metadata': [_leaf(1, viewCount=1)]},
+])
+def test_an_incomplete_plex_episode_list_is_unknown(container):
+    shows = _plex([])
+    assert _finished(lambda path, params: {'MediaContainer': container} if path.endswith('allLeaves')
+                     else shows(path, params), provider='plex', account='1') == {}

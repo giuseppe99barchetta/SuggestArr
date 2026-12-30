@@ -35,9 +35,9 @@ A tap edits the message to "Saved: 8/10 for ..." and removes the buttons. The bo
 
 - A movie is asked once. A show is asked once, not per episode, and only when you have played **every episode available on your media server** (specials / season 0 do not count); the wait counts from the last episode you played.
   - Jellyfin and Emby: your own played state of each episode, so episodes marked as played count.
-  - Plex: your own play history. Plex only reports "marked as watched" for the server owner, so for other users an episode marked by hand, or one missing from Plex's history, leaves the show unfinished.
+  - Plex: **shows are only asked about for the server owner.** Plex reports the current watched state for the owner only, and its play history still lists episodes later marked as unwatched, so other users are not asked about shows. Their movies work as before.
   - "Available" is what the server has now. If you are caught up on a show that is still airing, or whose later seasons are not in your library, you are asked at that point and not again. Deleting the episodes you had not watched also counts as finished.
-  - A show that is not finished is checked again when you play something from it, or within about 6 hours. If the server cannot be read, SuggestArr does not ask and tries again on the next run.
+  - A show that is not finished is checked again when you play something from it, or within about 6 hours. If the server cannot be read, or returns an incomplete list or no played state, SuggestArr does not ask and tries again on the next run.
 - Titles you already rated, or excluded, are never asked.
 - Only plays after you switched the setting on are asked about; older history is not. At most 5 prompts are sent every 15 minutes.
 - Only you can answer: a tap counts only from your own private chat (Telegram) or your own DM with your own bot (Discord), while prompts are on.
