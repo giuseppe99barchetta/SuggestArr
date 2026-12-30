@@ -5,10 +5,11 @@ plex.tv OAuth returns their global account id. A profile stored under the
 plex.tv id matches no monitored user, so watch-tracker links attached to it
 silently contribute nothing.
 
-Strategy: the matching rules are covered as pure functions; the repair path
+Strategy: the mapping and the owner lookup are covered without a network; the repair path
 runs against a real temp SQLite database so the claim that Simkl and Trakt
 links survive the rename is actually exercised rather than mocked.
 """
+import json
 import os
 import tempfile
 import unittest
@@ -19,63 +20,98 @@ logging.disable(logging.CRITICAL)
 
 from api_service.services.plex.account_resolver import (
     canonical_plex_account_id,
+    get_plex_owner_account_id,
     reconcile_plex_profiles,
 )
+from api_service.services.http.sync_client import BufferedResponse
 
 
-# The shape of a real server list: the owner is a local account with a small
-# id, everyone else carries their plex.tv id.
-SERVER_USERS = [
-    {"id": 1, "name": "Wirewraith"},
-    {"id": 3502706, "name": "somepotato"},
-    {"id": 18397891, "name": "cassielouwho"},
-]
+# The owner is local account 1 on their server; this is their plex.tv id.
+OWNER_ID = "14621895"
 
 
 class TestCanonicalPlexAccountId(unittest.TestCase):
 
     def test_owner_plex_tv_id_maps_to_their_local_account(self):
-        self.assertEqual(
-            canonical_plex_account_id(SERVER_USERS, "14621895", "Wirewraith"), "1",
-        )
+        self.assertEqual(canonical_plex_account_id("14621895", OWNER_ID), "1")
+        self.assertEqual(canonical_plex_account_id(14621895, OWNER_ID), "1")
 
-    def test_shared_user_id_is_already_correct(self):
-        self.assertEqual(
-            canonical_plex_account_id(SERVER_USERS, "3502706", "somepotato"), "3502706",
-        )
+    def test_any_other_account_keeps_its_plex_tv_id(self):
+        self.assertEqual(canonical_plex_account_id("3502706", OWNER_ID), "3502706")
 
-    def test_id_present_on_the_server_wins_over_any_name(self):
-        # An id the server knows is authoritative; a mismatched display name
-        # must not drag the account somewhere else.
-        self.assertEqual(
-            canonical_plex_account_id(SERVER_USERS, "3502706", "Wirewraith"), "3502706",
-        )
+    def test_an_unknown_owner_changes_nothing(self):
+        self.assertEqual(canonical_plex_account_id("14621895", None), "14621895")
+        self.assertEqual(canonical_plex_account_id("", None), "")
 
-    def test_name_match_ignores_case_and_padding(self):
-        self.assertEqual(
-            canonical_plex_account_id(SERVER_USERS, "14621895", "  wirewraith "), "1",
-        )
 
-    def test_unknown_account_is_left_alone(self):
-        self.assertEqual(
-            canonical_plex_account_id(SERVER_USERS, "999", "a-stranger"), "999",
-        )
+def _reply(body, status=200):
+    return BufferedResponse(status, json.dumps(body).encode())
 
-    def test_missing_username_cannot_be_matched(self):
-        self.assertEqual(canonical_plex_account_id(SERVER_USERS, "999", None), "999")
-        self.assertEqual(canonical_plex_account_id(SERVER_USERS, "999", ""), "999")
 
-    def test_unreachable_server_changes_nothing(self):
-        self.assertEqual(canonical_plex_account_id([], "14621895", "Wirewraith"), "14621895")
+class TestGetPlexOwnerAccountId(unittest.TestCase):
 
-    def test_duplicate_names_are_too_ambiguous_to_match(self):
-        # Guessing here could attach one person's watch history to another.
-        users = [{"id": 1, "name": "Sam"}, {"id": 2, "name": "sam"}]
-        self.assertEqual(canonical_plex_account_id(users, "999", "Sam"), "999")
+    ENV = {"PLEX_API_URL": "http://plex.local:32400/", "PLEX_TOKEN": "tok", "PLEX_CLIENT_ID": "cid"}
+    IDENTITY = "http://plex.local:32400/identity"
+    RESOURCES = "https://plex.tv/api/v2/resources"
+    USER = "https://plex.tv/api/v2/user"
 
-    def test_server_entries_without_a_name_are_skipped(self):
-        users = [{"id": 1, "name": None}, {"id": 2, "name": "Wirewraith"}]
-        self.assertEqual(canonical_plex_account_id(users, "999", "Wirewraith"), "2")
+    def _owner(self, resources, env=None, **overrides):
+        """Resolve the owner against canned replies; an exception stands for a failed request."""
+        replies = {
+            self.IDENTITY: _reply({"MediaContainer": {"machineIdentifier": "this-server"}}),
+            self.RESOURCES: _reply(resources),
+            self.USER: _reply({"id": 14621895, "username": "Wirewraith"}),
+            **{getattr(self, name): reply for name, reply in overrides.items()},
+        }
+        self.requests = []
+
+        def get(url, **kwargs):
+            self.requests.append((url, kwargs))
+            if isinstance(replies[url], Exception):
+                raise replies[url]
+            return replies[url]
+
+        module = "api_service.services.plex.account_resolver"
+        with patch(f"{module}.load_env_vars", return_value=self.ENV if env is None else env), \
+             patch(f"{module}.http_requests.get", side_effect=get):
+            return get_plex_owner_account_id()
+
+    OWNED = {"clientIdentifier": "this-server", "owned": True, "ownerId": None}
+    SHARED = {"clientIdentifier": "this-server", "owned": False, "ownerId": 555}
+    OTHER = {"clientIdentifier": "another-server", "owned": True, "ownerId": None}
+
+    def test_the_owners_token_resolves_to_its_own_account(self):
+        self.assertEqual(self._owner([self.OTHER, self.OWNED]), "14621895")
+        for _, kwargs in self.requests:
+            self.assertEqual(kwargs["headers"]["X-Plex-Token"], "tok")
+            self.assertEqual(kwargs["headers"]["X-Plex-Client-Identifier"], "cid")
+
+    def test_a_shared_users_token_resolves_to_the_servers_owner(self):
+        # The token's account owns another server, which must not count here.
+        self.assertEqual(self._owner([self.OTHER, self.SHARED]), "555")
+        self.assertNotIn(self.USER, [url for url, _ in self.requests])
+
+    def test_a_shared_server_without_an_owner_id_is_unknown(self):
+        self.assertIsNone(self._owner([{**self.SHARED, "ownerId": None}]))
+
+    def test_a_token_that_cannot_see_the_server_is_unknown(self):
+        self.assertIsNone(self._owner([self.OTHER]))
+        self.assertIsNone(self._owner([]))
+
+    def test_a_server_without_an_identifier_is_unknown(self):
+        self.assertIsNone(self._owner(
+            [{"owned": True}], IDENTITY=_reply({"MediaContainer": {"machineIdentifier": None}})))
+
+    def test_any_failed_request_is_unknown(self):
+        for name in ("IDENTITY", "RESOURCES", "USER"):
+            for failure in (OSError("unreachable"), _reply({"errors": []}, 401), _reply(None)):
+                with self.subTest(name=name, failure=failure):
+                    self.assertIsNone(self._owner([self.OWNED], **{name: failure}))
+
+    def test_nothing_is_requested_without_a_configured_server(self):
+        self.assertIsNone(self._owner([self.OWNED], env={"PLEX_TOKEN": "tok"}))
+        self.assertIsNone(self._owner([self.OWNED], env={"PLEX_API_URL": "http://plex.local"}))
+        self.assertEqual(self.requests, [])
 
 
 class _DBBase(unittest.TestCase):
@@ -210,7 +246,7 @@ class TestReconcilePlexProfiles(_DBBase):
     def test_a_stranded_profile_is_repaired(self):
         uid, _ = self._stranded_profile()
 
-        self.assertEqual(reconcile_plex_profiles(self.db, lambda: SERVER_USERS), 1)
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: OWNER_ID), 1)
 
         self.assertEqual(
             self.db.get_user_media_profiles(uid)[0]['external_user_id'], '1',
@@ -220,21 +256,21 @@ class TestReconcilePlexProfiles(_DBBase):
         # The point of the repair: the job looks up plex/1, and the link that
         # used to hang off the plex.tv id must be found there.
         self._stranded_profile()
-        reconcile_plex_profiles(self.db, lambda: SERVER_USERS)
+        reconcile_plex_profiles(self.db, lambda: OWNER_ID)
 
         identity = self.db.get_media_user_identity('plex', '1')
         self.assertTrue(self.db.get_simkl_account_link(identity['id'])['connected'])
 
     def test_repair_keeps_the_access_token(self):
         uid, _ = self._stranded_profile()
-        reconcile_plex_profiles(self.db, lambda: SERVER_USERS)
+        reconcile_plex_profiles(self.db, lambda: OWNER_ID)
         self.assertEqual(self.db.get_user_media_profile_token(uid, 'plex'), 'tok')
 
     def test_an_empty_unclaimed_target_is_absorbed_before_repair(self):
         uid, old_identity = self._stranded_profile()
         self.db.upsert_media_user_identity('plex', '1', 'Wirewraith')
 
-        self.assertEqual(reconcile_plex_profiles(self.db, lambda: SERVER_USERS), 1)
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: OWNER_ID), 1)
         self.assertEqual(
             self.db.get_user_media_profiles(uid)[0]['external_user_id'], '1',
         )
@@ -247,22 +283,34 @@ class TestReconcilePlexProfiles(_DBBase):
         uid = self._user()
         self.db.create_user_media_profile(uid, 'plex', '3502706', 'somepotato')
 
-        self.assertEqual(reconcile_plex_profiles(self.db, lambda: SERVER_USERS), 0)
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: OWNER_ID), 0)
 
         self.assertEqual(
             self.db.get_user_media_profiles(uid)[0]['external_user_id'], '3502706',
         )
 
-    def test_an_unreachable_server_changes_nothing(self):
+    def test_the_owners_name_on_another_account_is_not_repointed(self):
+        uid = self._user()
+        self.db.create_user_media_profile(
+            uid, 'plex', '77777777', 'Wirewraith', access_token='tok', verified=True,
+        )
+
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: OWNER_ID), 0)
+
+        self.assertEqual(
+            self.db.get_user_media_profiles(uid)[0]['external_user_id'], '77777777',
+        )
+
+    def test_an_unknown_owner_changes_nothing(self):
         uid, _ = self._stranded_profile()
 
-        self.assertEqual(reconcile_plex_profiles(self.db, lambda: []), 0)
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: None), 0)
 
         self.assertEqual(
             self.db.get_user_media_profiles(uid)[0]['external_user_id'], '14621895',
         )
 
-    def test_the_server_is_not_queried_when_no_plex_profiles_exist(self):
+    def test_the_owner_is_not_looked_up_when_no_plex_profiles_exist(self):
         # Keeps boot free of a pointless network call on Jellyfin or Emby
         # installs.
         uid = self._user()
@@ -270,31 +318,31 @@ class TestReconcilePlexProfiles(_DBBase):
 
         calls = []
 
-        def lister():
+        def lookup():
             calls.append(1)
-            return SERVER_USERS
+            return OWNER_ID
 
-        self.assertEqual(reconcile_plex_profiles(self.db, lister), 0)
+        self.assertEqual(reconcile_plex_profiles(self.db, lookup), 0)
         self.assertEqual(calls, [])
 
-    def test_the_server_is_queried_once_for_many_profiles(self):
+    def test_the_owner_is_looked_up_once_for_many_profiles(self):
         for index in range(3):
             uid = self._user(f'user{index}')
             self.db.create_user_media_profile(uid, 'plex', f'unknown-{index}', f'user{index}')
 
         calls = []
 
-        def lister():
+        def lookup():
             calls.append(1)
-            return SERVER_USERS
+            return OWNER_ID
 
-        reconcile_plex_profiles(self.db, lister)
+        reconcile_plex_profiles(self.db, lookup)
         self.assertEqual(len(calls), 1)
 
     def test_repair_is_idempotent(self):
         self._stranded_profile()
-        self.assertEqual(reconcile_plex_profiles(self.db, lambda: SERVER_USERS), 1)
-        self.assertEqual(reconcile_plex_profiles(self.db, lambda: SERVER_USERS), 0)
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: OWNER_ID), 1)
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: OWNER_ID), 0)
 
     def test_a_failed_profile_update_rolls_back_the_identity_move(self):
         """A failure mid-migration must not leave identity and profile apart."""
@@ -303,14 +351,14 @@ class TestReconcilePlexProfiles(_DBBase):
         self._fail_profile_updates()
 
         with self.assertRaises(sqlite3.DatabaseError):
-            reconcile_plex_profiles(self.db, lambda: SERVER_USERS)
+            reconcile_plex_profiles(self.db, lambda: OWNER_ID)
 
         self.assertEqual(self.db.get_user_media_profiles(uid)[0]['external_user_id'], '14621895')
         self.assertEqual(self.db.get_media_user_identity('plex', '14621895')['id'], identity['id'])
 
         # Once the failure clears, the next run completes the repair.
         self._allow_profile_updates()
-        self.assertEqual(reconcile_plex_profiles(self.db, lambda: SERVER_USERS), 1)
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: OWNER_ID), 1)
         self.assertEqual(self.db.get_user_media_profiles(uid)[0]['external_user_id'], '1')
         self.assertTrue(
             self.db.get_simkl_account_link(
@@ -327,7 +375,7 @@ class TestReconcilePlexProfiles(_DBBase):
             )
             conn.commit()
 
-        self.assertEqual(reconcile_plex_profiles(self.db, lambda: SERVER_USERS), 1)
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: OWNER_ID), 1)
         self.assertEqual(self.db.get_user_media_profiles(uid)[0]['external_user_id'], '1')
 
     def _fail_profile_updates(self):
@@ -348,20 +396,15 @@ class TestReconcileCollisions(_DBBase):
     """Two profiles must never be re-pointed at one Plex user.
 
     user_media_profiles is unique only on (user_id, provider), so nothing in
-    the schema prevents it, and the mapping itself rests on a display-name
-    match. Merging two people's requests and watch history is worse than
-    leaving an id that resolves to nothing, so a contested target is skipped.
+    the schema prevents it. Merging two people's requests and watch history is
+    worse than leaving an id that resolves to nothing, so a contested target is
+    skipped.
     """
 
     _seq = 0
 
     def _profile(self, plex_username, external_id):
-        """A SuggestArr account whose Plex profile carries `plex_username`.
-
-        The auth username is incidental and must be unique; the Plex display
-        name is the one the reconciler actually matches on, so collisions are
-        created there.
-        """
+        """A new SuggestArr account linked to the given Plex account."""
         TestReconcileCollisions._seq += 1
         uid = self._user(f'account{TestReconcileCollisions._seq}')
         self.db.create_user_media_profile(uid, 'plex', external_id, plex_username)
@@ -371,7 +414,7 @@ class TestReconcileCollisions(_DBBase):
         holder = self._profile('Wirewraith', '1')
         contender = self._profile('Wirewraith', '14621895')
 
-        self.assertEqual(reconcile_plex_profiles(self.db, lambda: SERVER_USERS), 0)
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: OWNER_ID), 0)
 
         self.assertEqual(
             self.db.get_user_media_profiles(holder)[0]['external_user_id'], '1',
@@ -382,47 +425,31 @@ class TestReconcileCollisions(_DBBase):
 
     def test_two_stranded_profiles_cannot_both_claim_one_server_id(self):
         first = self._profile('Wirewraith', '14621895')
-        second = self._profile('Wirewraith', '99999999')
+        second = self._profile('Wirewraith', '14621895')
 
-        reconcile_plex_profiles(self.db, lambda: SERVER_USERS)
+        self.assertEqual(reconcile_plex_profiles(self.db, lambda: OWNER_ID), 1)
 
         stored = {
             self.db.get_user_media_profiles(first)[0]['external_user_id'],
             self.db.get_user_media_profiles(second)[0]['external_user_id'],
         }
-        self.assertEqual(len(stored), 2)
-        self.assertIn('1', stored)
+        self.assertEqual(stored, {'1', '14621895'})
 
     def test_the_losers_identity_and_tracker_links_are_left_where_they_were(self):
         """Declining the repair must not half-move the loser's identity."""
-        self._profile('Wirewraith', '14621895')
-        loser = self._profile('Wirewraith', '99999999')
-        identity = self.db.upsert_media_user_identity('plex', '99999999', 'Wirewraith')
+        self._profile('Someone', '1')
+        loser = self._profile('Wirewraith', '14621895')
+        identity = self.db.upsert_media_user_identity('plex', '14621895', 'Wirewraith')
         self._link_simkl(identity['id'])
 
-        reconcile_plex_profiles(self.db, lambda: SERVER_USERS)
+        reconcile_plex_profiles(self.db, lambda: OWNER_ID)
 
         self.assertEqual(
-            self.db.get_user_media_profiles(loser)[0]['external_user_id'], '99999999',
+            self.db.get_user_media_profiles(loser)[0]['external_user_id'], '14621895',
         )
-        still_there = self.db.get_media_user_identity('plex', '99999999')
+        still_there = self.db.get_media_user_identity('plex', '14621895')
         self.assertEqual(still_there['id'], identity['id'])
         self.assertTrue(self.db.get_simkl_account_link(identity['id'])['connected'])
-
-    def test_an_uncontested_repair_still_happens_alongside_a_contested_one(self):
-        blocked = self._profile('Wirewraith', '14621895')
-        self._profile('Wirewraith', '1')
-        # cassielouwho is stranded under a plex.tv id nobody else wants.
-        free = self._profile('cassielouwho', '77777777')
-
-        self.assertEqual(reconcile_plex_profiles(self.db, lambda: SERVER_USERS), 1)
-
-        self.assertEqual(
-            self.db.get_user_media_profiles(free)[0]['external_user_id'], '18397891',
-        )
-        self.assertEqual(
-            self.db.get_user_media_profiles(blocked)[0]['external_user_id'], '14621895',
-        )
 
 
 if __name__ == '__main__':

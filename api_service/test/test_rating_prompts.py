@@ -1,5 +1,6 @@
 """Tests for one-tap rating prompts: eligibility, delivery policy, answer security and settings."""
 import json
+import time
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -10,6 +11,7 @@ from flask import Flask, g
 
 from api_service.blueprints.users import routes
 from api_service.db import database_manager as dm_mod
+from api_service.db.components import rating_prompt_mixin as mixin
 from api_service.db.components.schema_manager import SchemaManager
 from api_service.db.database_manager import DatabaseManager
 from api_service.jobs import rating_prompts as job
@@ -59,6 +61,7 @@ def tg():
     fake = FakeTelegram()
     job._offsets.clear()
     job._warned.clear()
+    job._unfinished.clear()
     yield fake
     fake.server.shutdown()
 
@@ -111,8 +114,13 @@ def _rating(db, identity, tmdb_id, media_type='movie'):
     return db.get_watched_media_item(identity['id'], str(tmdb_id), media_type)['rating']
 
 
-def _run_prompts(synced=([], False, 0)):
-    with patch.object(job, 'sync_identity_history', return_value=synced) as sync:
+def _run_prompts(synced=([], False, 0), finished=None):
+    """``finished``: the SeriesProgress mock; by default every show is finished."""
+    async def all_finished(_self, _provider, _account, _env, tmdb_ids, _limit, **_kwargs):
+        return dict.fromkeys(tmdb_ids, True)
+
+    with patch.object(job, 'sync_identity_history', return_value=synced) as sync, \
+         patch.object(job.SeriesProgress, 'finished', finished or all_finished):
         job.run_rating_prompts()
     return sync
 
@@ -149,6 +157,168 @@ def test_delay_is_measured_from_the_latest_play_of_a_show(db, tg):
     _play(db, me, 6, 2, media_type='tv')          # a later episode moves the play date forward
     _run_prompts()
     assert tg.of('sendMessage') == []
+
+
+def _progress(state):
+    """A SeriesProgress mock answering from ``state`` (tmdb id -> bool; absent = unreadable)."""
+    return AsyncMock(side_effect=lambda _p, _a, _e, ids, _l, **_: {i: state[i] for i in ids if i in state})
+
+
+def _asked(tg):
+    return [body['text'] for body in tg.of('sendMessage')]
+
+
+def test_a_show_is_asked_only_once_it_is_finished(db, tg):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    half = _progress({'6': False})
+    _run_prompts(finished=half)
+    _run_prompts(finished=half)
+    assert _asked(tg) == [] and db.users_with_open_prompts() == []  # nothing claimed
+    assert half.await_count == 1                                    # not re-read every 15 minutes
+    _play(db, me, 6, 13, media_type='tv')                           # the last episode
+    _run_prompts(finished=_progress({'6': True}))
+    assert _asked(tg) == ['What did you think of Title 6 (2020)?']
+
+
+def test_an_unfinished_show_is_checked_again_after_a_while(db, tg):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    _run_prompts(finished=_progress({'6': False}))
+    with patch.object(job, 'SERIES_RECHECK_SECONDS', 0):          # e.g. the unwatched rest was deleted
+        _run_prompts(finished=_progress({'6': True}))
+    assert len(_asked(tg)) == 1
+
+
+def test_half_watched_shows_do_not_block_the_queue(db, tg):
+    me = _setup(db, tg)
+    for n in range(1, 8):
+        _play(db, me, n, 40 - n, media_type='tv')                   # older than the movie
+    _play(db, me, 100, 13)
+    _play(db, me, 101, 13, media_type='tv')
+    _run_prompts(finished=_progress({**{str(n): False for n in range(1, 8)}, '101': True}))
+    assert sorted(_asked(tg)) == ['What did you think of Title 100 (2020)?', 'What did you think of Title 101 (2020)?']
+
+
+@pytest.mark.parametrize('finished', [_progress({}), AsyncMock(side_effect=RuntimeError('down'))])
+def test_an_unreadable_show_is_not_asked_and_is_retried_while_movies_go_out(db, tg, finished):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    _play(db, me, 1, 13)
+    _run_prompts(finished=finished)
+    assert _asked(tg) == ['What did you think of Title 1 (2020)?']
+    _run_prompts(finished=_progress({'6': True}))
+    assert _asked(tg)[1:] == ['What did you think of Title 6 (2020)?']
+
+
+@pytest.mark.parametrize('mode', ['library', 'ended'])
+def test_the_series_setting_reaches_the_progress_check(db, tg, mode):
+    me = _setup(db, tg)
+    db.set_rating_prompt_config(2, True, 12, series_when=mode)
+    _play(db, me, 6, 30, media_type='tv')
+    progress = _progress({'6': True})
+    _run_prompts(finished=progress)
+    assert progress.await_args.kwargs == {'ended_only': mode == 'ended'}
+    assert len(_asked(tg)) == 1
+
+
+def test_switching_the_series_setting_rechecks_at_once(db, tg):
+    me = _setup(db, tg)
+    db.set_rating_prompt_config(2, True, 12, series_when='ended')
+    _play(db, me, 6, 30, media_type='tv')
+    _run_prompts(finished=_progress({'6': False}))
+    db.set_rating_prompt_config(2, True, 12, series_when='library')
+    _run_prompts(finished=_progress({'6': True}))
+    assert len(_asked(tg)) == 1
+
+
+def test_a_show_selected_under_the_old_setting_is_not_sent_after_a_change(db, tg):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    _play(db, me, 1, 13)
+
+    async def changed_meanwhile(_self, _p, _a, _e, ids, _l, **_):
+        db.set_rating_prompt_config(2, True, 12, series_when='ended')
+        return dict.fromkeys(ids, True)
+
+    _run_prompts(finished=changed_meanwhile)
+    assert _asked(tg) == ['What did you think of Title 1 (2020)?']
+
+
+def test_a_setting_saved_between_the_last_check_and_the_claim_stops_the_show(db, tg):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    _play(db, me, 1, 13)
+    claim = db.claim_rating_prompt
+
+    def saved_just_before(*args, **kwargs):
+        if args[2]['media_type'] == 'tv':
+            db.set_rating_prompt_config(2, True, 12, series_when='ended')
+        return claim(*args, **kwargs)
+
+    with patch.object(db, 'claim_rating_prompt', saved_just_before):
+        _run_prompts()
+    assert _asked(tg) == ['What did you think of Title 1 (2020)?']
+    assert db.users_with_open_prompts() == [2] and len(db.eligible_rating_prompt_titles(
+        2, me['id'], _ago(100), _ago(12))) == 1                     # the show is not claimed
+
+
+@pytest.mark.parametrize('destination_changes', [False, True])
+def test_a_setting_saved_while_the_claim_checks_it_only_passes_over_the_show(db, tg, destination_changes):
+    me = _setup(db, tg)
+    _play(db, me, 6, 30, media_type='tv')
+    _play(db, me, 1, 13)
+    normalize, saved = mixin.normalize_rating_prompt_config, []
+    claim = db.claim_rating_prompt
+
+    def saved_after_the_read(*args):
+        config = normalize(*args)
+        if not saved:
+            saved.append(True)
+            db.set_rating_prompt_config(2, True, 12, series_when='ended')
+            if destination_changes:
+                db.set_personal_notification(2, {'format': 'telegram', 'allow_private': True,
+                                                 'url': f'{tg.base}/sendMessage?chat_id=601'})
+        return config
+
+    def claim_during_a_save(*args, **kwargs):
+        if args[2]['media_type'] != 'tv':
+            return claim(*args, **kwargs)
+        with patch.object(mixin, 'normalize_rating_prompt_config', saved_after_the_read):
+            return claim(*args, **kwargs)
+
+    with patch.object(db, 'claim_rating_prompt', claim_during_a_save):
+        _run_prompts()
+    assert saved
+    # A new destination ends the run; a new rule for shows does not hold up the movie.
+    assert _asked(tg) == ([] if destination_changes else ['What did you think of Title 1 (2020)?'])
+
+
+def test_an_ongoing_show_is_rechecked_when_its_tmdb_answer_expires(db, tg):
+    me = _setup(db, tg)
+    db.set_rating_prompt_config(2, True, 12, series_when='ended')
+    _play(db, me, 6, 30, media_type='tv')
+    ttl = job.SERIES_RECHECK_SECONDS
+    # TMDB was read (for someone else) almost a whole period ago: the next look is due with its expiry.
+    with patch.object(job, 'tmdb_read_at', return_value=time.monotonic() - ttl + 1):
+        _run_prompts(finished=_progress({'6': False}))
+    with patch.object(job.time, 'monotonic', return_value=time.monotonic() + 2):
+        _run_prompts(finished=_progress({'6': True}))
+    assert len(_asked(tg)) == 1
+
+
+def test_the_series_setting_is_validated_and_kept_when_omitted(db, tg):
+    _setup(db, tg)
+    client, db_patch = _client(db)
+    url = '/api/users/me/rating-prompts'
+    with db_patch:
+        body = {'enabled': True, 'delay_hours': 12}
+        assert client.get(url).get_json()['series_when'] == 'library'
+        assert client.put(url, json={**body, 'series_when': 'ended'}).get_json()['series_when'] == 'ended'
+        assert client.put(url, json=body).get_json()['series_when'] == 'ended'
+        for bad in (None, 'always', '', 1, [], {}):
+            assert client.put(url, json={**body, 'series_when': bad}).status_code == 400
+        assert client.get(url).get_json()['series_when'] == 'ended'
 
 
 def test_prompts_per_run_are_capped(db, tg):
@@ -429,9 +599,9 @@ def test_settings_are_validated_saved_and_cleared_with_the_destination(db, tg):
         saved = client.put('/api/users/me/rating-prompts', json={'enabled': True, 'delay_hours': 0})
         no_discord = {'public_key': '', 'user_id': '', 'has_token': False}
         assert saved.status_code == 200 and saved.get_json() == {
-            'enabled': True, 'delay_hours': 0, 'channel': 'telegram', 'discord': no_discord}
+            'enabled': True, 'delay_hours': 0, 'series_when': 'library', 'channel': 'telegram', 'discord': no_discord}
         assert client.get('/api/users/me/rating-prompts').get_json() == {
-            'enabled': True, 'delay_hours': 0, 'channel': 'telegram', 'discord': no_discord,
+            'enabled': True, 'delay_hours': 0, 'series_when': 'library', 'channel': 'telegram', 'discord': no_discord,
             'available': True, 'reason': None}
         assert client.delete('/api/users/me/notifications').status_code == 204
         after = client.get('/api/users/me/rating-prompts').get_json()

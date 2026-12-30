@@ -279,9 +279,9 @@ def _start_background_services():
         # nothing until the id is corrected.
         try:
             from api_service.services.plex.account_resolver import (
-                list_plex_server_users, reconcile_plex_profiles,
+                get_plex_owner_account_id, reconcile_plex_profiles,
             )
-            repaired = reconcile_plex_profiles(db_manager, list_plex_server_users)
+            repaired = reconcile_plex_profiles(db_manager, get_plex_owner_account_id)
             if repaired:
                 logger.info("Reconciled %d Plex profile(s) with the server's account ids", repaired)
         except Exception as exc:

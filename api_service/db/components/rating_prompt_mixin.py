@@ -24,6 +24,7 @@ from api_service.services.notification_formats import telegram_bot_base, telegra
 DEFAULT_DELAY_HOURS = 12
 MAX_DELAY_HOURS = 48
 CHANNELS = ('telegram', 'discord')
+SERIES_WHEN = ('library', 'ended')  # ask about a show: library fully watched, or also over on TMDB
 _KEEP = object()  # "leave this column alone" in an identity-change writer
 _HEX64 = re.compile(r'[0-9a-fA-F]{64}')
 _SNOWFLAKE = re.compile(r'\d{17,20}')
@@ -45,7 +46,7 @@ def _loads(raw) -> dict:
 
 
 def normalize_rating_prompt_config(raw: dict, generation: int = 0) -> Dict[str, Any]:
-    """Turn the stored JSON into ``{enabled, delay_hours, enabled_at, channel, discord, generation}``.
+    """Turn the stored JSON into ``{enabled, delay_hours, series_when, enabled_at, channel, discord, generation}``.
 
     ``enabled_at`` is naive UTC or None. Without a start date nothing qualifies, so a damaged
     row can never flood the user. ``discord`` holds ``bot_token``, ``public_key`` and ``user_id``
@@ -62,6 +63,7 @@ def normalize_rating_prompt_config(raw: dict, generation: int = 0) -> Dict[str, 
     return {
         'enabled': bool(raw.get('enabled')) and enabled_at is not None,
         'delay_hours': delay, 'enabled_at': enabled_at,
+        'series_when': raw.get('series_when') if raw.get('series_when') in SERIES_WHEN else 'library',
         'channel': raw.get('channel') if raw.get('channel') in CHANNELS else 'telegram',
         'discord': {key: str(discord.get(key) or '') for key in ('bot_token', 'public_key', 'user_id')},
         'generation': int(generation or 0),
@@ -171,24 +173,29 @@ class RatingPromptMixin:
         """The settings as shown to their owner: the bot token is never included."""
         discord = config['discord']
         return {'enabled': config['enabled'], 'delay_hours': config['delay_hours'], 'channel': config['channel'],
+                'series_when': config['series_when'],
                 'discord': {'public_key': discord['public_key'], 'user_id': discord['user_id'],
                             'has_token': bool(discord['bot_token'])}}
 
     def set_rating_prompt_config(self, user_id: int, enabled: bool, delay_hours: int,
-                                 channel: str = 'telegram', discord: Optional[dict] = None) -> Dict[str, Any]:
+                                 channel: str = 'telegram', discord: Optional[dict] = None,
+                                 series_when: Optional[str] = None) -> Dict[str, Any]:
         """Save the settings. ``enabled_at`` is reset on every off -> on change, never otherwise.
 
         Discord fields are validated and stored on every call that supplies them (so credentials can be saved
         with prompts still off); an omitted ``bot_token`` keeps the stored one. Changing the channel or the
-        Discord key / user id bumps the delivery generation in the same statement.
+        Discord key / user id bumps the delivery generation in the same statement. An omitted ``series_when``
+        keeps the stored one.
 
-        :raises ValueError: for an invalid delay, channel, or Discord field, or when enabling Discord without
+        :raises ValueError: for an invalid delay, channel, series_when or Discord field, or when enabling Discord without
             complete credentials.
         """
         if isinstance(delay_hours, bool) or not isinstance(delay_hours, int) or not 0 <= delay_hours <= MAX_DELAY_HOURS:
             raise RatingPromptConfigError(f'delay_hours must be a whole number from 0 to {MAX_DELAY_HOURS}')
         if channel not in CHANNELS:
             raise RatingPromptConfigError('channel must be telegram or discord')
+        if series_when is not None and series_when not in SERIES_WHEN:
+            raise RatingPromptConfigError('series_when must be library or ended')
         if discord is not None and not isinstance(discord, dict):
             raise RatingPromptConfigError('discord must be an object')
 
@@ -217,7 +224,7 @@ class RatingPromptMixin:
                     raise RatingPromptConfigError(TELEGRAM_DESTINATION_HINT)
             enabled_at = current['enabled_at'] if current['enabled'] else _utcnow()
             updated = {'enabled': bool(enabled), 'delay_hours': delay_hours, 'enabled_at': enabled_at.isoformat(),
-                       'channel': channel, 'discord': merged}
+                       'channel': channel, 'discord': merged, 'series_when': series_when or current['series_when']}
             bump = bool(raw_config) and (delivery_identity(notify, current)
                                          != delivery_identity(notify, normalize_rating_prompt_config(updated)))
             return _KEEP, updated, bump
@@ -265,13 +272,14 @@ class RatingPromptMixin:
     # ── candidates and prompt rows ─────────────────────────────────────────
 
     def eligible_rating_prompt_titles(self, user_id: int, identity_id: int, enabled_at: datetime,
-                                      cutoff: datetime, limit: int,
+                                      cutoff: datetime, limit: Optional[int] = None,
                                       only: Optional[tuple] = None) -> List[Dict[str, Any]]:
         """Played, unrated, not-excluded titles last played in ``[enabled_at, cutoff]`` and never asked about.
 
         :param cutoff: Naive UTC; latest play time that already counts as "long enough ago".
         :param only: ``(tmdb_id, media_type)`` to check just that title right before sending.
-        :return: Oldest play first, at most ``limit`` of ``{tmdb_id, media_type, title, year}``.
+        :return: Oldest play first, at most ``limit`` (None: all) of
+            ``{tmdb_id, media_type, title, year, watched_at}``.
         """
         ph = self._ph()
         extra, extra_params = '', ()
@@ -280,31 +288,44 @@ class RatingPromptMixin:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                f"SELECT w.tmdb_id, w.media_type, w.title, w.year FROM watched_media w "
+                f"SELECT w.tmdb_id, w.media_type, w.title, w.year, w.watched_at FROM watched_media w "
                 f"WHERE w.media_user_identity_id={ph} AND w.rating IS NULL AND w.excluded=0 "
                 f"AND w.watched_at IS NOT NULL AND w.watched_at>={ph} AND w.watched_at<={ph} "
                 f"AND NOT EXISTS (SELECT 1 FROM rating_prompts p WHERE p.user_id={ph} "
                 f"AND p.media_user_identity_id=w.media_user_identity_id AND p.tmdb_id=w.tmdb_id "
-                f"AND p.media_type=w.media_type){extra} ORDER BY w.watched_at ASC LIMIT {ph}",
-                (identity_id, enabled_at, cutoff, user_id, *extra_params, limit),
+                f"AND p.media_type=w.media_type){extra} ORDER BY w.watched_at ASC"
+                + (f" LIMIT {ph}" if limit is not None else ''),
+                (identity_id, enabled_at, cutoff, user_id, *extra_params, *(() if limit is None else (limit,))),
             )
-            return [{'tmdb_id': str(row[0]), 'media_type': row[1], 'title': row[2], 'year': row[3]}
+            return [{'tmdb_id': str(row[0]), 'media_type': row[1], 'title': row[2], 'year': row[3], 'watched_at': row[4]}
                     for row in cursor.fetchall()]
 
     def claim_rating_prompt(self, user_id: int, identity_id: int, title: Dict[str, Any],
-                            generation: Optional[int] = None):
+                            generation: Optional[int] = None, series_when: Optional[str] = None):
         """Insert a ``pending`` prompt in one statement.
 
         :param generation: The delivery generation the caller read; the row is inserted only while it is still
             current (``None`` skips the check and uses whatever is current).
-        :return: ``{id, nonce}`` when claimed, ``None`` when this title was already claimed for the user, ``False``
-            when the delivery destination changed since ``generation`` was read.
+        :param series_when: For a show, the rule it was selected under; the row is inserted only while the
+            saved settings still say so.
+        :return: ``{id, nonce}`` when claimed, ``None`` when this title was already claimed for the user or the
+            settings a show was selected under changed, ``False`` when the delivery destination changed
+            since ``generation`` was read.
         """
         ph = self._ph()
         nonce = secrets.token_hex(8)
         key = (user_id, identity_id, str(title['tmdb_id']), title['media_type'])
         where = f"user_id={ph} AND media_user_identity_id={ph} AND tmdb_id={ph} AND media_type={ph}"
         guard, guard_params = (f" AND rating_prompt_generation={ph}", (generation,)) if generation is not None else ('', ())
+        if series_when is not None:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(f"SELECT rating_prompt_config FROM auth_users WHERE id={ph}", (user_id,))
+                row = cursor.fetchone()
+            if not row or normalize_rating_prompt_config(_loads(row[0]))['series_when'] != series_when:
+                return None
+            # The insert only happens if the settings are still exactly the ones just checked.
+            guard, guard_params = f"{guard} AND rating_prompt_config={ph}", (*guard_params, row[0])
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
@@ -316,6 +337,10 @@ class RatingPromptMixin:
                 inserted = cursor.rowcount
                 conn.commit()
             if not inserted:
+                # Settings saved while the rule was being checked only rule out this show, not the destination.
+                if series_when is not None and generation in (
+                        None, self.get_rating_prompt_config(user_id)['generation']):
+                    return None
                 return False
         except Exception:
             # The UNIQUE constraint is the claim: a row already there means someone else got it first.

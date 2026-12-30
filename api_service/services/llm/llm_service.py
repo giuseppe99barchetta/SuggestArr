@@ -410,6 +410,7 @@ def _is_response_format_rejection(exc: Exception) -> bool:
         "response_format" in detail_text
         or "json_object" in detail_text
         or "json_schema" in detail_text
+        or "tool" in detail_text
     )
 
 

@@ -324,10 +324,10 @@ class TMDbClient(BaseHTTPClient):
         return None
     
     async def get_tv_seasons(self, tmdb_id):
-        """Return a show's TVDB id and the episode count of each regular season.
+        """Return a show's TVDB id, status and the episode count of each regular season.
 
         :param tmdb_id: TMDb id of the show.
-        :return: ``{'tvdb_id': int | None, 'seasons': {season_number: episode_count}}`` (specials,
+        :return: ``{'tvdb_id': int | None, 'status': str | None, 'seasons': {season_number: episode_count}}`` (specials,
             season 0, are left out; an unknown count is None), or None when TMDb did not answer.
         """
         url = f"{self.tmdb_api_url}/tv/{int(tmdb_id)}?api_key={self.api_key}&append_to_response=external_ids"
@@ -346,9 +346,41 @@ class TMDbClient(BaseHTTPClient):
             number = season.get('season_number')
             if isinstance(number, int) and number > 0:
                 count = season.get('episode_count')
-                seasons[number] = count if isinstance(count, int) else None
+                seasons[number] = count if type(count) is int else None  # a bool is not a count
         tvdb_id = (data.get('external_ids') or {}).get('tvdb_id')
-        return {'tvdb_id': tvdb_id if isinstance(tvdb_id, int) else None, 'seasons': seasons}
+        return {'tvdb_id': tvdb_id if isinstance(tvdb_id, int) else None, 'status': data.get('status'),
+                'seasons': seasons}
+
+    async def get_episode_numbers(self, tmdb_id, seasons):
+        """Return the episode numbers TMDb lists for some seasons of a show.
+
+        :param tmdb_id: TMDb id of the show.
+        :param seasons: Season numbers to read.
+        :return: ``{season_number: {episode_number}}``, or None when TMDb did not answer for all of them
+            or an episode has no valid number.
+        """
+        seasons, numbers = list(seasons), {}
+        for start in range(0, len(seasons), CONTENT_PER_PAGE):  # TMDb appends at most 20 per request
+            chunk = seasons[start:start + CONTENT_PER_PAGE]
+            url = (f"{self.tmdb_api_url}/tv/{int(tmdb_id)}?api_key={self.api_key}&append_to_response="
+                   + ','.join(f'season/{number}' for number in chunk))
+            try:
+                async with self._tmdb_get(url) as response:
+                    if response.status not in HTTP_OK:
+                        self.logger.warning("TMDb returned %d for the episodes of tv:%s", response.status, tmdb_id)
+                        return None
+                    data = await response.json()
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                self.logger.error("Could not fetch the episodes of tv:%s: %s", tmdb_id,
+                                  str(e).replace(self.api_key, "***"))
+                return None
+            for number in chunk:
+                episodes = (data.get(f'season/{number}') or {}).get('episodes')
+                # type(), not isinstance: True would pass for episode 1.
+                if episodes is None or any(type(episode.get('episode_number')) is not int for episode in episodes):
+                    return None
+                numbers[number] = {episode['episode_number'] for episode in episodes}
+        return numbers
 
     async def get_metadata(self, tmdb_id, content_type):
         """

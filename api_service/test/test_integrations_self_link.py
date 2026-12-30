@@ -43,6 +43,9 @@ class _IntegrationsBase(unittest.TestCase):
             def get_auth_user_count(self_inner):
                 return 1
 
+            def get_media_profiles_by_provider(self_inner, provider):
+                return [p for p in profiles if p["provider"] == provider]
+
             def create_user_media_profile(
                 self_inner,
                 user_id,
@@ -242,29 +245,68 @@ class TestPlexSelfLink(_IntegrationsBase):
         self.assertEqual(stored["external_username"], "plex_user")
         self.assertIsNone(stored["access_token"])
 
-    def test_server_owner_is_stored_under_the_id_the_server_uses(self):
-        """The owner is account 1 on their own server, whatever their plex.tv id is."""
-        self.FakeDB.get_media_profiles_by_provider = lambda _self, provider: []
+    def _link_as(self, account_id, owner_account_id):
+        """Link plex.tv account `account_id`, named like the server's owner."""
         self.FakeDB.move_media_user_identity = lambda _self, *args, **kwargs: True
         mock_response = MagicMock()
         mock_response.status_code = 200
-        mock_response.json.return_value = {"user": {"id": 777, "username": "plex_user"}}
+        mock_response.json.return_value = {"user": {"id": account_id, "username": "owner"}}
 
         with patch(
             "api_service.blueprints.integrations.routes.http_requests.post",
             return_value=mock_response,
         ), patch(
-            "api_service.blueprints.users.routes.list_plex_server_users",
-            return_value=[{"id": 1, "name": "plex_user"}],
+            "api_service.blueprints.users.routes.get_plex_owner_account_id",
+            return_value=owner_account_id,
         ):
             resp = self.client.post(
+                "/api/integrations/plex/link",
+                json={"username": "owner", "password": "secret"},
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()["external_user_id"], self._profiles[0]["external_user_id"])
+        return self._profiles[0]["external_user_id"]
+
+    def test_server_owner_is_stored_under_the_id_the_server_uses(self):
+        """The owner is account 1 on their own server, whatever their plex.tv id is."""
+        self.assertEqual(self._link_as(777, "777"), "1")
+
+    def test_another_account_with_the_owners_name_keeps_its_plex_tv_id(self):
+        self.assertEqual(self._link_as(888, "777"), "888")
+
+    def test_an_unknown_owner_keeps_the_plex_tv_id(self):
+        self.assertEqual(self._link_as(777, None), "777")
+
+    def _link_with_unknown_owner(self):
+        """Link plex.tv account 777 while the server owner cannot be verified."""
+        mock_response = MagicMock(status_code=200)
+        mock_response.json.return_value = {"user": {"id": 777, "username": "plex_user"}}
+        with patch(
+            "api_service.blueprints.integrations.routes.http_requests.post",
+            return_value=mock_response,
+        ), patch(
+            "api_service.blueprints.users.routes.get_plex_owner_account_id",
+            return_value=None,
+        ):
+            return self.client.post(
                 "/api/integrations/plex/link",
                 json={"username": "plex_user", "password": "secret"},
             )
 
+    def test_relinking_the_owner_while_unverifiable_returns_503_and_keeps_the_link(self):
+        existing = {"user_id": 1, "provider": "plex", "external_user_id": "1", "access_token": "old"}
+        self._profiles.append(dict(existing))
+        resp = self._link_with_unknown_owner()
+        self.assertEqual(resp.status_code, 503)
+        self.assertIn("try again", resp.get_json()["error"])
+        self.assertEqual(self._profiles, [existing])
+
+    def test_an_unverifiable_owner_does_not_block_other_users(self):
+        self._profiles.append({"user_id": 2, "provider": "plex", "external_user_id": "1"})
+        resp = self._link_with_unknown_owner()
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(self._profiles[0]["external_user_id"], "1")
-        self.assertEqual(resp.get_json()["external_user_id"], "1")
+        self.assertEqual(self._profiles[-1]["external_user_id"], "777")
 
 
 if __name__ == "__main__":

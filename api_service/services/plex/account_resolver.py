@@ -1,89 +1,100 @@
 """Reconcile plex.tv account ids with the ids a Plex server reports.
 
 Plex exposes the same person under two different ids. Linking a profile goes
-through plex.tv OAuth, which returns the global plex.tv account id, while the
-users an admin picks in Services come from the server's own account list. For
-shared users the two agree, but the server *owner* is a local account — id 1 —
-so their plex.tv id never appears in the server list.
+through plex.tv, which returns the global plex.tv account id, while the users
+an admin picks in Services come from the server's own account list. For shared
+users the two agree, but the server *owner* is a local account — id 1 — so
+their plex.tv id never appears in the server list.
 
 Everything downstream (job augmentation, request visibility, watch-tracker
 links) keys off the server's id space, so a profile stored under the plex.tv id
 belongs to nobody as far as those features are concerned. Mapping the id at
 link time keeps a single identity per person.
 """
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Callable, Optional
 
+from api_service.config.config import load_env_vars
 from api_service.config.logger_manager import LoggerManager
+from api_service.services.http import sync_client as http_requests
+from api_service.utils.ssrf_guard import normalize_base_url
 
 logger = LoggerManager.get_logger(__name__)
 
+PLEX_OWNER_ID = "1"
 
-def list_plex_server_users() -> List[Dict[str, Any]]:
-    """Return the configured Plex server's users, or [] when unavailable.
 
-    Callers treat an empty list as "cannot tell" and leave ids untouched, so a
-    misconfigured or unreachable server degrades to the previous behaviour
-    instead of failing a link or a boot.
+def _get_json(url: str, headers: dict, **kwargs):
+    """Return the decoded JSON body of a GET request.
+
+    :param url: URL to request.
+    :param headers: Request headers.
+    :param kwargs: Extra options for the HTTP client.
+    :return: The decoded body.
+    :raises Exception: If the request fails or the body is not JSON.
     """
-    from asgiref.sync import async_to_sync
+    response = http_requests.get(url, headers=headers, **kwargs)
+    response.raise_for_status()
+    return response.json()
 
-    from api_service.config.config import load_env_vars
-    from api_service.services.plex.plex_client import PlexClient
 
+def get_plex_owner_account_id() -> Optional[str]:
+    """Return the plex.tv account id of the configured server's owner.
+
+    plex.tv lists the servers a token can reach and says who owns each one, so
+    this also works for a shared user's PLEX_TOKEN as long as plex.tv accepts
+    it. plex.tv may reject a token issued only for the shared server, and the
+    owner is then unknown.
+
+    :return: The owner's plex.tv id, or None when it cannot be established.
+        Boot then leaves ids untouched, and linking stores the plex.tv id
+        unless the caller already holds the owner's server id, in which case
+        the link routes answer 503 and keep the existing link.
+    """
     env = load_env_vars()
     api_url = env.get("PLEX_API_URL")
     token = env.get("PLEX_TOKEN")
     if not api_url or not token:
-        return []
+        return None
+    headers = {
+        "X-Plex-Token": token,
+        "X-Plex-Client-Identifier": env.get("PLEX_CLIENT_ID") or "SuggestArr",
+        "Accept": "application/json",
+    }
     try:
-        return async_to_sync(PlexClient(api_url=api_url, token=token).get_all_users)()
+        identity = _get_json(f"{normalize_base_url(api_url)}/identity", headers, allow_private=True)
+        machine_id = identity["MediaContainer"]["machineIdentifier"]
+        resources = _get_json("https://plex.tv/api/v2/resources", headers)
+        server = next((r for r in resources if machine_id and r.get("clientIdentifier") == machine_id), None)
+        if server is None:
+            logger.warning("PLEX_TOKEN's account does not list the configured Plex server; owner unknown")
+            return None
+        if server.get("owned") is True:
+            owner_id = _get_json("https://plex.tv/api/v2/user", headers).get("id")
+        else:
+            owner_id = server.get("ownerId")
+        return str(owner_id) if owner_id else None
     except Exception as exc:
-        logger.warning("Could not list Plex users to reconcile account ids: %s", exc)
-        return []
+        logger.warning("Could not identify the Plex server owner to reconcile account ids: %s", exc)
+        return None
 
 
-def canonical_plex_account_id(
-    server_users: Sequence[Dict[str, Any]],
-    plex_account_id: str,
-    plex_username: Optional[str] = None,
-) -> str:
+def canonical_plex_account_id(plex_account_id: str, owner_account_id: Optional[str]) -> str:
     """Return the id the configured Plex server uses for this account.
 
-    :param server_users: Users as reported by the server, each ``{id, name}``.
-    :param plex_account_id: The plex.tv account id from OAuth.
-    :param plex_username: The plex.tv username, used to match the owner's
-        local account when the ids differ.
-    :return: The server-side id when one can be identified, otherwise
-        ``plex_account_id`` unchanged.
+    Names are never compared: they can change or be reused, and a wrong match
+    would attach one person's watch history to another. Every user except the
+    owner already carries their plex.tv id on the server.
 
-    Falls back to the plex.tv id whenever the match is not certain: a wrong
-    match would attach one person's watch history to another, which is far
-    worse than leaving an id that simply resolves to nothing.
+    :param plex_account_id: The plex.tv account id of the linked account.
+    :param owner_account_id: The server owner's plex.tv id, or None if unknown.
+    :return: The owner's local id for the owner, otherwise ``plex_account_id``
+        unchanged.
     """
     account_id = str(plex_account_id)
-    if not server_users:
-        return account_id
-
-    if any(str(user.get("id")) == account_id for user in server_users):
-        return account_id
-
-    target = str(plex_username or "").strip().casefold()
-    if not target:
-        return account_id
-
-    matches = [
-        str(user.get("id"))
-        for user in server_users
-        if str(user.get("name") or "").strip().casefold() == target
-    ]
-    # Ambiguity means the name is not a reliable key on this server, so no
-    # guess is made.
-    if len(matches) == 1:
-        return matches[0]
-    return account_id
+    return PLEX_OWNER_ID if owner_account_id and account_id == owner_account_id else account_id
 
 
-def reconcile_plex_profiles(db, list_server_users: Callable[[], List[Dict[str, Any]]]) -> int:
+def reconcile_plex_profiles(db, get_owner_account_id: Callable[[], Optional[str]]) -> int:
     """Repair Plex profiles stored under a plex.tv id the server does not use.
 
     Reconciliation happens when a profile is linked, but profiles created
@@ -92,8 +103,8 @@ def reconcile_plex_profiles(db, list_server_users: Callable[[], List[Dict[str, A
     they work without anyone re-linking.
 
     :param db: DatabaseManager-like object.
-    :param list_server_users: Callable returning the server's ``{id, name}``
-        users. Called once, and only when there is a profile to check.
+    :param get_owner_account_id: Callable returning the server owner's plex.tv
+        id, or None. Called once, and only when there is a profile to check.
     :return: Number of profiles repaired.
 
     Renaming the identity rather than recreating it preserves any Trakt or
@@ -103,8 +114,8 @@ def reconcile_plex_profiles(db, list_server_users: Callable[[], List[Dict[str, A
     if not profiles:
         return 0
 
-    server_users = list_server_users()
-    if not server_users:
+    owner_account_id = get_owner_account_id()
+    if not owner_account_id:
         return 0
 
     # user_media_profiles is unique only on (user_id, provider), so nothing in
@@ -119,9 +130,7 @@ def reconcile_plex_profiles(db, list_server_users: Callable[[], List[Dict[str, A
     repaired = 0
     for profile in profiles:
         stored_id = str(profile.get("external_user_id") or "")
-        resolved = canonical_plex_account_id(
-            server_users, stored_id, profile.get("external_username"),
-        )
+        resolved = canonical_plex_account_id(stored_id, owner_account_id)
         if resolved == stored_id:
             continue
         owner = claimed.get(resolved)

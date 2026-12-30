@@ -113,6 +113,13 @@
               <input v-model.number="ratingPrompt.delay_hours" type="number" min="0" max="48" step="1" class="ui-input" required :disabled="ratingPromptBusy" />
               <span class="text-xs font-normal text-ink-4">Movies are asked once; a show is asked once, not per episode. Titles you already rated are skipped. Use a bot only SuggestArr uses, in a private chat with you.</span>
             </label>
+            <label class="ui-label">Ask about a show
+              <select v-model="ratingPrompt.series_when" class="ui-input" :disabled="ratingPromptBusy">
+                <option value="library">When I have watched every episode in the library</option>
+                <option value="ended">Only once it has ended and I have watched all of it</option>
+              </select>
+              <span class="text-xs font-normal text-ink-4">Specials do not count. "Ended" means ended or canceled on TMDB.</span>
+            </label>
             <p v-if="!ratingPrompt.available && ratingPrompt.reason" class="text-xs text-ink-3">{{ ratingPrompt.reason }}</p>
             <div class="flex flex-wrap gap-2">
               <button type="submit" class="ui-btn-primary" :disabled="ratingPromptBusy">Save</button>
@@ -190,17 +197,17 @@
               <span v-if="currentLink" class="truncate text-xs text-ink-3"><i aria-hidden="true" class="fas fa-check-circle mr-1 text-good"></i>Linked as {{ currentLink.external_username }}</span>
               <span v-else class="text-xs text-ink-4">Not linked</span>
             </span>
-            <button v-if="currentLink" type="button" class="ui-btn h-9 px-3 text-[0.8125rem]" :disabled="isUnlinking" @click="unlinkAccount">
+            <button v-if="currentLink" type="button" class="ui-btn h-9 px-3 text-[0.8125rem]" :disabled="isUnlinking || isLinking" @click="unlinkAccount">
               <i aria-hidden="true" :class="isUnlinking ? 'fas fa-spinner fa-spin' : 'fas fa-unlink'"></i>Unlink
             </button>
           </div>
 
-          <template v-if="!currentLink">
+          <template v-if="isPlexService || !currentLink">
             <div v-if="isPlexService" class="flex flex-col gap-3">
-              <p class="m-0 text-[0.8125rem] text-ink-3">Sign in with Plex in a new window to link your account.</p>
+              <p v-if="!currentLink" class="m-0 text-[0.8125rem] text-ink-3">Sign in with Plex in a new window to link your account.</p>
               <p v-if="linkError" role="alert" class="ui-alert-bad">{{ linkError }}</p>
-              <button type="button" class="ui-btn-primary self-start" :disabled="isLinking" @click="linkPlexWithOAuth">
-                <i aria-hidden="true" :class="isLinking ? 'fas fa-spinner fa-spin' : 'fas fa-link'"></i>{{ isLinking ? 'Waiting for Plex…' : 'Link Plex account' }}
+              <button type="button" class="self-start" :class="currentLink ? 'ui-btn' : 'ui-btn-primary'" :disabled="isLinking || isUnlinking" @click="linkPlexWithOAuth">
+                <i aria-hidden="true" :class="isLinking ? 'fas fa-spinner fa-spin' : 'fas fa-link'"></i>{{ isLinking ? 'Waiting for Plex…' : currentLink ? 'Reconnect Plex account' : 'Link Plex account' }}
               </button>
             </div>
 
@@ -328,7 +335,7 @@ export default {
         { value: 'telegram', label: 'Telegram', icon: 'fab fa-telegram-plane' },
         { value: 'discord', label: 'Discord', icon: 'fab fa-discord' },
       ],
-      ratingPrompt: { enabled: false, delay_hours: 12, channel: 'telegram', discord: { public_key: '', user_id: '', has_token: false }, available: false, reason: '' },
+      ratingPrompt: { enabled: false, delay_hours: 12, series_when: 'library', channel: 'telegram', discord: { public_key: '', user_id: '', has_token: false }, available: false, reason: '' },
       discordToken: '',
       ratingPromptBusy: false,
       ratingPromptSavedEnabled: false,
@@ -606,7 +613,7 @@ export default {
         const discord = this.ratingPrompt.channel === 'discord'
           ? { public_key: this.ratingPrompt.discord.public_key, user_id: this.ratingPrompt.discord.user_id, ...(this.discordToken ? { bot_token: this.discordToken } : {}) }
           : undefined;
-        await saveMyRatingPrompts({ enabled: this.ratingPrompt.enabled, delay_hours: this.ratingPrompt.delay_hours, channel: this.ratingPrompt.channel, discord });
+        await saveMyRatingPrompts({ enabled: this.ratingPrompt.enabled, delay_hours: this.ratingPrompt.delay_hours, series_when: this.ratingPrompt.series_when, channel: this.ratingPrompt.channel, discord });
         this.ratingPromptSavedEnabled = this.ratingPrompt.enabled;
         await this.loadRatingPrompt();
         this.ratingPromptSuccess = this.ratingPrompt.enabled ? 'Saved. You will be asked about titles you watch from now on.' : 'Rating prompts are off.';
@@ -773,6 +780,7 @@ export default {
     },
 
     async unlinkAccount() {
+      this.linkError = null;
       this.isUnlinking = true;
       try {
         await unlinkProvider(this.selectedService);

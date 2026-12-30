@@ -33,7 +33,16 @@ A tap edits the message to "Saved: 8/10 for ..." and removes the buttons. The bo
 
 ## What is asked
 
-- A movie is asked once. A show is asked once, not per episode; the wait counts from the last episode you played.
+- A movie is asked once. A show is asked once, not per episode, and only when you have played **every episode available on your media server** (specials / season 0 do not count); the wait counts from the last episode you played.
+- **Ask about a show** (Profile, Rate what you watch) chooses when:
+  - **When I have watched every episode in the library** (default): the rule above.
+  - **Only once it has ended and I have watched all of it**: TMDB must list the show as *Ended* or *Canceled*, and every episode TMDB lists (by season and episode number, specials excluded) must be on your server and played. A library with only some seasons, or with deleted episodes, does not ask. Movies are not affected.
+    - If your server numbers a show differently from TMDB (common with anime), leaves an episode unnumbered, or TMDB lists an episode that does not exist as a file, that show is not asked.
+    - A show TMDB cannot be read for (within 10 seconds), or whose TMDB episode list does not match its own episode count, is not asked. What TMDB says about a show is kept for 6 hours, so it takes about that long to notice that a show has ended, or to try again after an error.
+  - Jellyfin and Emby: your own played state of each episode, so episodes marked as played count.
+  - Plex: **shows are only asked about for the server owner.** Plex reports the current watched state for the owner only, and its play history still lists episodes later marked as unwatched, so other users are not asked about shows. Their movies work as before.
+  - "Available" is what the server has now. With the default rule, if you are caught up on a show that is still airing, or whose later seasons are not in your library, you are asked at that point and not again. Deleting the episodes you had not watched also counts as finished.
+  - A show that is not finished is checked again when you play something from it, or within about 6 hours. If the server cannot be read, or returns an incomplete list or no played state, SuggestArr does not ask and tries again on the next run.
 - Titles you already rated, or excluded, are never asked.
 - Only plays after you switched the setting on are asked about; older history is not. At most 5 prompts are sent every 15 minutes.
 - Only you can answer: a tap counts only from your own private chat (Telegram) or your own DM with your own bot (Discord), while prompts are on.

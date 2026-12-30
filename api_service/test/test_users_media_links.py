@@ -80,6 +80,9 @@ class _MediaLinkBase(unittest.TestCase):
                     for p in profiles if p['user_id'] == user_id
                 ]
 
+            def get_media_profiles_by_provider(self_inner, provider):
+                return [p for p in profiles if p['provider'] == provider]
+
             def create_user_media_profile(self_inner, user_id, provider,
                                           external_user_id, external_username,
                                           access_token=None, verified=False):
@@ -493,6 +496,54 @@ class TestPlexOAuthPoll(_MediaLinkBase):
         self.assertEqual(stored['access_token'], 'plex-token-abc')
         self.assertEqual(stored['external_username'], 'plexuser')
         self.assertTrue(stored['verified'])
+
+    def _link_as(self, account_id, owner_account_id):
+        """Link plex.tv account `account_id`, named like the server's owner."""
+        self.FakeDB.move_media_user_identity = lambda _self, *args, **kwargs: True
+        poll_response = MagicMock()
+        poll_response.json.return_value = {"authToken": "tok"}
+        user_response = MagicMock()
+        user_response.json.return_value = {"id": account_id, "username": "owner"}
+
+        with patch('api_service.blueprints.users.routes.http_requests.get',
+                   side_effect=[poll_response, user_response]), \
+             patch('api_service.blueprints.users.routes.get_plex_owner_account_id',
+                   return_value=owner_account_id):
+            resp = self.client.post('/api/users/me/link/plex/oauth-poll', json={"pin_id": 99})
+
+        self.assertEqual(resp.status_code, 200)
+        return self._profiles[0]['external_user_id']
+
+    def test_server_owner_is_stored_under_the_id_the_server_uses(self):
+        self.assertEqual(self._link_as(777, '777'), '1')
+
+    def test_another_account_with_the_owners_name_keeps_its_plex_tv_id(self):
+        self.assertEqual(self._link_as(888, '777'), '888')
+
+    def test_an_unknown_owner_keeps_the_plex_tv_id(self):
+        self.assertEqual(self._link_as(777, None), '777')
+
+    def test_relinking_the_owner_while_unverifiable_returns_503_and_keeps_the_link(self):
+        existing = {'user_id': 1, 'provider': 'plex', 'external_user_id': '1', 'access_token': 'old'}
+        self._profiles.append(dict(existing))
+        with patch('api_service.blueprints.users.routes.get_plex_owner_account_id', return_value=None):
+            resp, _ = self._poll_with_token(99)
+        self.assertEqual(resp.status_code, 503)
+        self.assertIn('try again', resp.get_json()['error'])
+        self.assertEqual(self._profiles, [existing])
+        # The same sign-in can be retried once the owner is known again.
+        self.FakeDB.move_media_user_identity = lambda _self, *args, **kwargs: True
+        with patch('api_service.blueprints.users.routes.get_plex_owner_account_id', return_value='5'):
+            retry, _ = self._poll_with_token(99)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(self._profiles[-1]['external_user_id'], '1')
+
+    def test_an_unverifiable_owner_does_not_block_other_users(self):
+        self._profiles.append({'user_id': 2, 'provider': 'plex', 'external_user_id': '1'})
+        with patch('api_service.blueprints.users.routes.get_plex_owner_account_id', return_value=None):
+            resp, _ = self._poll_with_token(99)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self._profiles[-1]['external_user_id'], '5')
 
     def test_user_info_error_returns_502(self):
         poll_response = MagicMock()

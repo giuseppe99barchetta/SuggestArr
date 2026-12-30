@@ -17,65 +17,31 @@ export const RELEASES_URL = 'https://github.com/giuseppe99barchetta/SuggestArr/r
  *     non-admin users.
  */
 export const WHATS_NEW = {
-  id: 'followup-exclude-tag',
-  title: 'More control over what gets requested',
+  id: 'finished-shows',
+  title: 'Ratings for finished shows and safer Plex linking',
   slides: [
     {
-      icon: 'fa-floppy-disk',
+      icon: 'fa-star',
       tone: 'brand',
-      heading: 'Floppy as a history source',
-      text: 'Floppy can now feed your watch history, next to Plex, Jellyfin, Emby and the rest.',
+      heading: 'Rate a show once you finish it',
+      text: 'Rating prompts for a show now wait until you have watched every episode in your library.',
       points: [
-        'The admin sets the Floppy URL under Connections.',
-        'Each user adds their own personal token in their profile.',
-        'A token stays tied to the URL it was verified against.',
+        'In My profile, "Ask about a show" can also wait until the show has ended.',
+        'Specials do not count.',
+        'On Plex, only the server owner is asked about shows.',
       ],
     },
     {
-      icon: 'fa-users',
+      icon: 'fa-shield-alt',
       tone: 'caution',
-      heading: 'Suggestions tracked per user',
-      text: 'With "Users see their own" or "Everyone sees their own" under Who sees what, every user now gets their own suggestion, and the first approval closes the others as "Already requested".',
+      heading: 'Check your linked Plex accounts',
+      text: 'Plex account linking is stricter. Links already saved are not corrected automatically.',
       points: [
-        'Nothing changes with "Everyone sees everything".',
-        'New job setting "Pending per user" caps suggestions awaiting approval; 0 is unlimited.',
-        'The database migration cannot be reversed, so back up first.',
+        'Only the server owner should have Plex id 1.',
+        'To link again, use "Reconnect Plex account" instead of unlinking first.',
+        'Check the Trakt, Simkl and Floppy connections of the users involved.',
       ],
       adminOnly: true,
-    },
-    {
-      icon: 'fa-tag',
-      tone: 'brand',
-      heading: 'Skip shows by Sonarr tag',
-      text: 'Next-season follow-up can now skip series that carry a Sonarr tag you choose, such as no-prefetch.',
-      points: [
-        'Set the tag under Approvals, Next-season follow-up.',
-        'Needs Sonarr set up in Connections, with either request backend.',
-        'Remove the tag and the show is followed again on the next run.',
-      ],
-      adminOnly: true,
-    },
-    {
-      icon: 'fa-list',
-      tone: 'brand',
-      heading: 'Smarter jobs',
-      text: 'Jobs can import a public Trakt Smart List and filter by country of origin, and AI jobs can draw a fresh slice of watch history each run.',
-      points: [
-        'Paste a public app.trakt.tv/lists/smart/view/ link, and pick countries under Quality filters.',
-        'Rotate watch history favours your top-rated titles without always sending the same ones.',
-        'Turn on Send to any provider under AI provider to pass reasoning effort on.',
-      ],
-    },
-    {
-      icon: 'fa-bolt',
-      tone: 'good',
-      heading: 'Faster decisions on suggestions',
-      text: 'Request cards show flatrate streaming logos for your region, and the eye menu can dismiss a title you will watch elsewhere.',
-      points: [
-        '"On yours" marks providers matching your excluded streaming services.',
-        'Watching elsewhere is never downloaded, sent to Trakt or suggested again.',
-        'Turn the reject confirmation back on in My profile, under Requests.',
-      ],
     },
   ],
 };
