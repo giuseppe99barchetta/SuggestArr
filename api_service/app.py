@@ -86,14 +86,14 @@ def create_app():
         CORS(application,
              origins=allowed_origins,
              supports_credentials=True,
-             allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+             allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Requested-With"],
              methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
         logger.info("CORS restricted to: %s", allowed_origins)
     else:
         CORS(application,
              origins=DEFAULT_CORS_ORIGINS,
              supports_credentials=True,
-             allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+             allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Requested-With"],
              methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
         logger.info("CORS using default frontend origins: %s", DEFAULT_CORS_ORIGINS)
 

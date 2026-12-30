@@ -42,6 +42,7 @@ import threading
 import ipaddress
 from functools import wraps
 from typing import Optional
+from urllib.parse import urlsplit
 
 from flask import request, jsonify, g, current_app
 
@@ -539,6 +540,25 @@ def require_interactive_auth(f):
     return wrapped
 
 
+def _refuse_foreign_browser_write() -> Optional[tuple]:
+    """
+    Guard the modes that identify a caller without any credential in the request.
+
+    A page from another origin can make a browser send a plain form or empty
+    POST. It cannot set a JSON content type or a custom header without a CORS
+    preflight, and browsers always attach ``Origin`` to such requests. Scripts
+    send no ``Origin`` and the web UI sends ``X-Requested-With``.
+
+    Returns:
+        A 403 (Response, status) tuple when refused, otherwise None.
+    """
+    origin = request.headers.get("Origin")
+    if (request.method in ("GET", "HEAD") or not origin or request.is_json
+            or "X-Requested-With" in request.headers or urlsplit(origin).netloc == request.host):
+        return None
+    return jsonify({"error": "Cross-origin request refused"}), 403
+
+
 def enforce_authentication() -> Optional[tuple]:
     """
     before_request hook that enforces JWT authentication on all /api/* routes.
@@ -626,10 +646,16 @@ def enforce_authentication() -> Optional[tuple]:
         _apply_auth_context(identity['user'], "api_key", identity['api_key_id'], identity['api_key_name'])
         return None
     if auth_mode == "disabled":
+        refused = _refuse_foreign_browser_write()
+        if refused:
+            return refused
         if getattr(g, "current_user", None) is None:
             _apply_auth_context(_load_bypass_user_context(), "disabled")
         return None
     if auth_mode == "local_bypass" and _local_bypass_allowed():
+        refused = _refuse_foreign_browser_write()
+        if refused:
+            return refused
         if getattr(g, "current_user", None) is None:
             _apply_auth_context(_load_bypass_user_context(), "local_bypass")
         return None
@@ -650,6 +676,9 @@ def enforce_authentication() -> Optional[tuple]:
                 client_ip,
             )
             return jsonify({"error": "Authentication required"}), 401
+        refused = _refuse_foreign_browser_write()
+        if refused:
+            return refused
         if getattr(g, "current_user", None) is None:
             trusted_user = _resolve_trusted_header_user()
             if trusted_user is None:

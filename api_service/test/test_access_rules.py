@@ -61,3 +61,25 @@ def test_only_admins_lift_a_blacklist_set_by_someone_else(db):
     assert not db.is_suggestion_blacklisted("10", "movie")
 
 
+@pytest.mark.parametrize("mode", ["disabled", "local_bypass", "trusted_header"])
+def test_browser_form_posts_from_other_origins_get_no_implicit_identity(mode):
+    app = _app()
+    app.before_request(middleware.enforce_authentication)
+    app.add_url_rule("/api/thing", "thing", lambda: jsonify(ok=True), methods=["GET", "POST"])
+    client = app.test_client()
+    other = {"Origin": "http://elsewhere.example"}
+    with patch.object(middleware, "_resolve_auth_mode", return_value=mode), \
+            patch.object(middleware, "_local_bypass_allowed", return_value=True), \
+            patch.object(middleware, "_is_trusted_header_peer", return_value=True), \
+            patch.object(middleware, "_resolve_trusted_header_user", return_value=ADMIN), \
+            patch.object(middleware, "_load_bypass_user_context", return_value=ADMIN):
+        assert client.post("/api/thing", headers=other).status_code == 403
+        assert client.post("/api/thing", headers={"Origin": "null"}, data={"a": "1"}).status_code == 403
+        # Scripts, the web UI (also behind a proxy that rewrites Host) and reads keep working.
+        assert client.post("/api/thing").status_code == 200
+        assert client.post("/api/thing", headers={"Origin": "http://localhost"}).status_code == 200
+        assert client.post("/api/thing", headers=other, json={}).status_code == 200
+        assert client.post("/api/thing", headers={**other, "X-Requested-With": "XMLHttpRequest"}).status_code == 200
+        assert client.get("/api/thing", headers=other).status_code == 200
+
+
