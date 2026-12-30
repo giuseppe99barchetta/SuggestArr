@@ -346,7 +346,7 @@ class TMDbClient(BaseHTTPClient):
             number = season.get('season_number')
             if isinstance(number, int) and number > 0:
                 count = season.get('episode_count')
-                seasons[number] = count if isinstance(count, int) else None
+                seasons[number] = count if type(count) is int else None  # a bool is not a count
         tvdb_id = (data.get('external_ids') or {}).get('tvdb_id')
         return {'tvdb_id': tvdb_id if isinstance(tvdb_id, int) else None, 'status': data.get('status'),
                 'seasons': seasons}
@@ -356,7 +356,8 @@ class TMDbClient(BaseHTTPClient):
 
         :param tmdb_id: TMDb id of the show.
         :param seasons: Season numbers to read.
-        :return: ``{season_number: {episode_number}}``, or None when TMDb did not answer for all of them.
+        :return: ``{season_number: {episode_number}}``, or None when TMDb did not answer for all of them
+            or an episode has no valid number.
         """
         seasons, numbers = list(seasons), {}
         for start in range(0, len(seasons), CONTENT_PER_PAGE):  # TMDb appends at most 20 per request
@@ -375,9 +376,10 @@ class TMDbClient(BaseHTTPClient):
                 return None
             for number in chunk:
                 episodes = (data.get(f'season/{number}') or {}).get('episodes')
-                if episodes is None:
+                # type(), not isinstance: True would pass for episode 1.
+                if episodes is None or any(type(episode.get('episode_number')) is not int for episode in episodes):
                     return None
-                numbers[number] = {episode.get('episode_number') for episode in episodes}
+                numbers[number] = {episode['episode_number'] for episode in episodes}
         return numbers
 
     async def get_metadata(self, tmdb_id, content_type):

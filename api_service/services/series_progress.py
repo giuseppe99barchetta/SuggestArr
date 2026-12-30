@@ -29,7 +29,7 @@ def tmdb_read_at(tmdb_id):
 
 def _whole_season(numbers, count):
     """Whether a season's episode numbers are all valid and as many as TMDB counts (None: count unknown)."""
-    return all(isinstance(n, int) for n in numbers) and (bool(numbers) if count is None else len(numbers) == count)
+    return all(type(n) is int for n in numbers) and (bool(numbers) if count is None else len(numbers) == count)
 
 
 class SeriesProgress(RecapWatchSync):

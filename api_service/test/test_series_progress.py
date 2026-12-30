@@ -345,3 +345,25 @@ def test_tmdb_episode_numbers_are_read_twenty_seasons_at_a_time():
         numbers = asyncio.run(client.get_episode_numbers('10', range(1, 23)))
         assert numbers == {n: {1, 2} for n in range(1, 23)} and len(urls) == 2
         assert asyncio.run(client.get_episode_numbers('10', [23])) is None  # a season left out
+
+
+@pytest.mark.parametrize('count, numbers, expected', [
+    (1, [1], {'10': True}),
+    (1, [True], {}),
+    (1, [1, True], {}),      # would collapse into one number in a set
+    (False, [], {}),         # not a count of zero
+])
+def test_booleans_from_tmdb_are_not_episode_numbers_or_counts(count, numbers, expected):
+    class Response:
+        status = 200
+
+        async def json(self):
+            return {'status': 'Ended', 'seasons': [{'season_number': 1, 'episode_count': count}],
+                    'season/1': {'episodes': [{'episode_number': n} for n in numbers]}}
+
+    @asynccontextmanager
+    async def get(_self, _url):
+        yield Response()
+
+    with patch.object(series_progress.TMDbClient, '_tmdb_get', get):
+        assert _finished(_jellyfin({'s1': ('10', [_ep(1, True)])}), ended_only=True) == expected
