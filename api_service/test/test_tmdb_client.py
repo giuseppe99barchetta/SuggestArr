@@ -245,6 +245,13 @@ class TestFormatResult(unittest.TestCase):
         self.assertEqual(result['title'], 'Succession')
         self.assertIsNone(result['poster_path'])
 
+    def test_keeps_the_original_title_for_matching(self):
+        client = _make_client()
+        movie = client._format_result({**_MOVIE_ITEM, 'original_title': 'Original film'}, 'movie')
+        tv = client._format_result({'id': 2, 'name': 'Money Heist', 'original_name': 'La casa de papel'}, 'tv')
+        self.assertEqual(movie['original_title'], 'Original film')
+        self.assertEqual(tv['original_title'], 'La casa de papel')
+
     def test_none_poster_when_no_poster_path(self):
         client = _make_client()
         item = {**_MOVIE_ITEM, 'poster_path': None, 'backdrop_path': None}
