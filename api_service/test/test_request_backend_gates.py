@@ -123,7 +123,7 @@ def test_ai_search_request_goes_to_arr_in_direct_mode_whatever_seer_credentials_
     with patch.object(ai_routes.ConfigService, 'get_runtime_config', return_value=config), \
             patch.object(ai_routes, 'ArrClient', return_value=arr) as factory, \
             patch.object(ai_routes, 'DatabaseManager') as db, \
-            patch.object(ai_routes.aiohttp, 'ClientSession', side_effect=AssertionError('Seer must not be contacted')):
+            patch.object(ai_routes, 'GuardedSession', side_effect=AssertionError('Seer must not be contacted')):
         response = _ai_client(config).post('/api/ai-search/request', json={'tmdb_id': 27205, 'media_type': 'movie'})
     assert response.status_code == 200
     factory.assert_called_once_with('radarr', 'http://radarr:7878', 'k')

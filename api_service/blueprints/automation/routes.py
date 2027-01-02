@@ -359,7 +359,8 @@ def request_workflow_again():
     remove_blacklist = bool((request.get_json(silent=True) or {}).get('remove_blacklist'))
     db = DatabaseManager()
     scope = _suggestion_scope(db)
-    changed = db.request_rejected(ids, scope.owner_id, remove_blacklist, scope.include_unassigned)
+    user_id = None if g.current_user.get('role') == 'admin' else int(g.current_user['id'])
+    changed = db.request_rejected(ids, scope.owner_id, remove_blacklist, scope.include_unassigned, user_id)
     return jsonify({'status': 'success', 'updated': changed}), 200
 
 

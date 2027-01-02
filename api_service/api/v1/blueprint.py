@@ -7,7 +7,7 @@ import yaml
 from flask import Blueprint, Response, jsonify, g, request
 
 from api_service.auth.limiter import limiter
-from api_service.auth.middleware import require_role
+from api_service.auth.middleware import require_role, require_tab
 from api_service.config.config import load_env_vars
 from api_service.db.database_manager import DatabaseManager
 from api_service.db.job_repository import JobRepository
@@ -242,6 +242,9 @@ def job(job_id):
 @public_api_v1_bp.route('/jobs/<int:job_id>/preview', methods=['POST'])
 @limiter.limit('10 per minute')
 def preview_job(job_id):
+    refused = require_tab('jobs')
+    if refused:
+        return refused
     item = JobRepository().get_job(job_id)
     if not item or not _visible_job(item):
         return jsonify({'error': {'code': 'not_found', 'message': 'Job not found.'}}), 404
@@ -271,6 +274,9 @@ def _run_payload(run):
 @public_api_v1_bp.route('/jobs/<int:job_id>/runs', methods=['POST'])
 @limiter.limit('5 per minute')
 def start_run(job_id):
+    refused = require_tab('jobs')
+    if refused:
+        return refused
     job_data = JobRepository().get_job(job_id)
     if not job_data or not _visible_job(job_data):
         return jsonify({'error': {'code': 'not_found', 'message': 'Job not found.'}}), 404
@@ -433,7 +439,8 @@ def suggestion_actions():
     elif action == 'retry':
         changed = db.retry_suggestions(ids, owner_id, unassigned)
     else:
-        changed = db.request_rejected(ids, owner_id, remove_blacklist, unassigned)
+        user_id = None if g.current_user.get('role') == 'admin' else int(g.current_user['id'])
+        changed = db.request_rejected(ids, owner_id, remove_blacklist, unassigned, user_id)
     return jsonify({'data': {'action': action, 'updated': changed}}), 200
 
 

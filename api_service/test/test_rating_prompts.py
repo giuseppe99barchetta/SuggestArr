@@ -78,7 +78,7 @@ def db(tmp_path):
         manager = DatabaseManager()
         with manager.get_connection() as conn:
             conn.execute("INSERT INTO auth_users(id,username,password_hash,role) VALUES "
-                         "(1,'admin','h','admin'),(2,'ann','h','user'),(3,'bob','h','user')")
+                         "(1,'admin','h','admin'),(2,'ann','h','admin'),(3,'bob','h','admin')")
             conn.commit()
         yield manager
     DatabaseManager._instance = None

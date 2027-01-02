@@ -631,6 +631,7 @@ def create_job():
         else:
             # Fallback: should not happen on protected routes
             data['owner_id'] = None
+        data.pop('is_system', None)  # only the application itself creates system jobs
 
         # Validate media_type
         valid_media_types = ['movie', 'tv'] if job_type == 'discover' else ['movie', 'tv', 'both']

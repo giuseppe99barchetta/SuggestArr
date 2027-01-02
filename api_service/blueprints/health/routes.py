@@ -12,6 +12,7 @@ from flask import Blueprint, jsonify
 
 from api_service.config.config import load_env_vars
 from api_service.config.logger_manager import LoggerManager
+from api_service.services.http.guarded_session import GuardedSession
 from api_service.utils.asyncio_loop import close_event_loop
 
 logger = LoggerManager.get_logger("HealthRoute")
@@ -218,7 +219,7 @@ async def _check_seer(api_url: str, api_key: str) -> str:
         url = f"{api_url.rstrip('/')}/api/v1/status"
         headers = {"X-Api-Key": api_key, "accept": "application/json"}
         timeout = aiohttp.ClientTimeout(total=8)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with GuardedSession(private_urls=(api_url,), allowed_urls=(api_url,), timeout=timeout) as session:
             async with session.get(url, headers=headers) as resp:
                 return _OK if resp.status == 200 else _ERROR
     except Exception as e:

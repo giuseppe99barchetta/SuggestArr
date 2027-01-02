@@ -864,6 +864,7 @@ class TMDbClient(BaseHTTPClient):
         return {
             'id': item['id'],
             'title': item['title' if content_type == 'movie' else 'name'],
+            'original_title': item.get('original_title' if content_type == 'movie' else 'original_name'),
             'rating': item.get('vote_average'),
             'votes': item.get('vote_count'),
             'release_date': item.get('release_date') if content_type == 'movie' else item.get('first_air_date'),

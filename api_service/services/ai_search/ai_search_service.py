@@ -25,6 +25,7 @@ from api_service.services.llm.llm_service import (
     group_history_slices,
     interpret_search_query,
 )
+from api_service.services.tmdb.title_match import best_title_match
 from api_service.services.tmdb.tmdb_client import TMDbClient
 
 logger = LoggerManager.get_logger("AiSearchService")
@@ -800,7 +801,7 @@ class AiSearchService:
     async def _resolve_suggested_title(
         self, suggestion: Dict, media_type: str, tmdb_client: TMDbClient
     ) -> Optional[Dict]:
-        """Look up a specific suggested title on TMDB and return the first match."""
+        """Look up a specific suggested title on TMDB and return the best match."""
         title = suggestion.get("title", "")
         year = suggestion.get("year")
         if not title:
@@ -816,7 +817,7 @@ class AiSearchService:
                     results = await tmdb_client.search_movie(title)
                 else:
                     results = await tmdb_client.search_tv(title)
-            return results[0] if results else None
+            return best_title_match(results, title, search_year)
         except Exception as exc:
             logger.warning("TMDB search failed for '%s': %s", title, exc)
             return None

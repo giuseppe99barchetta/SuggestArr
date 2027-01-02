@@ -13,8 +13,24 @@ Example:
 
 import os
 import logging
+import re
 import sys
 from concurrent_log_handler import ConcurrentRotatingFileHandler
+
+_URL_CREDENTIAL = re.compile(r"((?:api_?key|x-plex-token|access_token)=)[^&\s'\"]+", re.IGNORECASE)
+
+
+class _MaskingFormatter(logging.Formatter):
+    """Formatter that masks credentials carried in URL query strings."""
+
+    def format(self, record):
+        """Format the record, traceback included, then mask credential values.
+
+        :param record: Log record to render.
+        :return: The formatted line with credential values replaced by ``***``.
+        """
+        return _URL_CREDENTIAL.sub(r"\1***", super().format(record))
+
 
 class LoggerManager:
     """
@@ -72,7 +88,7 @@ class LoggerManager:
             file_handler.setLevel(logging.DEBUG)  # Set to DEBUG to capture all levels, let logger filter
 
             # Create a logging format
-            formatter = logging.Formatter('%(asctime)s - %(name)-20s - %(levelname)-5s - %(message)s')
+            formatter = _MaskingFormatter('%(asctime)s - %(name)-20s - %(levelname)-5s - %(message)s')
             console_handler.setFormatter(formatter)
             file_handler.setFormatter(formatter)
 

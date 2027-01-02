@@ -108,10 +108,14 @@ class WebhookMixin:
         ph = "%s" if self.db_type in ("mysql", "mariadb", "postgres") else "?"
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(f"SELECT notify_config FROM auth_users WHERE id={ph}", (user_id,))
+            cursor.execute(f"SELECT notify_config, role FROM auth_users WHERE id={ph}", (user_id,))
             row = cursor.fetchone()
         try:
-            return json.loads(row[0]) if row and row[0] else None
+            config = json.loads(row[0]) if row and row[0] else None
+            if config:
+                # Private addresses follow the current role, not the one held when saving.
+                config["allow_private"] = bool(config.get("allow_private")) and row[1] == "admin"
+            return config
         except (TypeError, ValueError):
             return None
 

@@ -15,6 +15,8 @@ registerServiceWorker();
 
 async function initApp() {
   axios.defaults.withCredentials = true;
+  // Tells the API the request comes from this app and not from a plain form.
+  axios.defaults.headers.common['X-Requested-With'] = 'XMLHttpRequest';
 
   // Configure base URL for development
   if (import.meta.env.DEV) {
