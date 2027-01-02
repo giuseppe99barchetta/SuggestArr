@@ -12,6 +12,7 @@ from api_service.config.config import load_env_vars
 from api_service.db.database_manager import DatabaseManager
 from api_service.services.seer.seer_client import requires_request_approval
 from api_service.services.library_content import load_library_content, merge_content_sets
+from api_service.services.tmdb.title_match import best_title_match
 from api_service.utils.asyncio_loop import gather_cancelling
 
 # Seed origins whose rating was given inside SuggestArr (watched_media sources).
@@ -672,7 +673,7 @@ class BaseMediaHandler(ABC):
             self._mark_anime_source(
                 source_obj, anime_titles.get(_normalize_title(str(rec.get("source_title") or "")), False),
             )
-            return rec, rec_results, source_obj
+            return rec, best_title_match(rec_results, rec.get("title"), rec.get("year")), source_obj
         
         resolved = await gather_cancelling(*[resolve(rec) for rec in llm_recommendations])
         feedback_signals = self._feedback_signals(item_type, user)
@@ -680,17 +681,16 @@ class BaseMediaHandler(ABC):
         resolved = sorted(
             resolved,
             key=lambda entry: -positive_weights.get(
-                feedback_signals.get(str(entry[1][0].get('id'))) if entry[1] else None,
+                feedback_signals.get(str(entry[1].get('id'))) if entry[1] else None,
                 0,
             ),
         )
         
         request_tasks = []
-        for rec, rec_results, source_obj in resolved:
-            if not rec_results:
+        for rec, best_match, source_obj in resolved:
+            if not best_match:
                 continue
             
-            best_match = rec_results[0]
             filter_result = self.tmdb_client._apply_filters(best_match, item_type)
             best_match['filter_results'] = filter_result
             
